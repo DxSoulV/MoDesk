@@ -173,7 +173,16 @@ impl DerpMapSource {
 /// side and the bundled library must ship together. Written next to the
 /// app logs so it can be collected the same way. Always on for test builds
 /// -- gate behind an option before a stable release.
+#[allow(unreachable_code)]
 fn diag_log_file() -> Option<String> {
+    // Disabled for the 1.5.3.1 stable release: diagnostic builds (1.5.3.test3
+    // and test4) always passed log_file to make the tailcat internals
+    // observable while hunting the Android netmon issue (fixed in 365ea1f03).
+    // Shipping that as-is would keep writing tailcat-diag.log on every
+    // install forever. Flip this back to Some(...) (or gate behind a debug
+    // option) when the next diagnostic build is needed. Without log_file the
+    // patched library falls back to logger.Discard -- no I/O, no side effect.
+    return None;
     static PATH: OnceLock<Option<String>> = OnceLock::new();
     PATH.get_or_init(|| {
         hbb_common::config::Config::log_path()
