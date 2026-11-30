@@ -2811,7 +2811,7 @@ pub async fn refresh_public_ipv4() -> Option<String> {
     let Ok(socket) = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], 0))).await else {
         return None;
     };
-    for srv in hbb_common::webrtc::WebRTCStream::default_stun_servers() {
+    for srv in stun_candidates_for_public_ipv4().await {
         let Ok(mut it) = tokio::net::lookup_host(&srv).await else {
             continue;
         };
@@ -2823,13 +2823,37 @@ pub async fn refresh_public_ipv4() -> Option<String> {
             Ok(a) if a.ip().is_ipv4() && !a.ip().is_loopback() => {
                 let ip = a.ip().to_string();
                 let _ = PUBLIC_IPV4.set(ip.clone());
-                log::info!("resolved public ipv4 via STUN: {}", ip);
+                log::info!("resolved public ipv4 via STUN ({}): {}", srv, ip);
                 return Some(ip);
             }
             _ => continue,
         }
     }
     None
+}
+
+/// STUN server candidates for [`refresh_public_ipv4`], most reliable first:
+/// the self-hosted derper's STUN endpoint (same host as the configured
+/// rendezvous server, UDP 3478 -- the derper deployment's STUN port), then
+/// the stock public list as fallback. The foreign public servers alone time
+/// out from many CN access networks within the 5s budget, which left the
+/// tunnel-audit's LoginRequest.my_ip empty and got encrypted tunnel sessions
+/// audited with the loopback address instead of the controller's real IP;
+/// wherever the client can reach hbbs it can reach this STUN too.
+async fn stun_candidates_for_public_ipv4() -> Vec<String> {
+    let mut servers = Vec::new();
+    let rendezvous = Config::get_option("custom-rendezvous-server");
+    let host = rendezvous
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    if !host.is_empty() {
+        servers.push(format!("{}:3478", host));
+    }
+    servers.extend(hbb_common::webrtc::WebRTCStream::default_stun_servers());
+    servers
 }
 
 /// The cached public IPv4 from [`refresh_public_ipv4`], or empty if it has not
