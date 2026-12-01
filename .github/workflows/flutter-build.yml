@@ -1,4 +1,4 @@
-ï»¿name: Build the flutter version of the RustDesk
+name: Build the flutter version of the RustDesk
 
 on:
   workflow_call:
@@ -58,8 +58,8 @@ env:
   # gen_version() (libs/hbb_common, src/version.rs is generated per build)
   # reads MODESK_VERSION so the binary reports the test version while
   # Cargo.toml stays the official semver.
-  VERSION: "1.5.3.test7"
-  MODESK_VERSION: "1.5.3.test7"
+  VERSION: "1.5.3.test8"
+  MODESK_VERSION: "1.5.3.test8"
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
@@ -332,7 +332,7 @@ jobs:
 
       - name: Set SODIUM_LIB_DIR (arm64)
         # libsodium-sys ships no arm64 Windows prebuilt lib; point it at the vcpkg-built one
-        # (only for arm64 é–³?leaving it unset lets x64 use the crate's bundled lib).
+        # (only for arm64 éˆ?leaving it unset lets x64 use the crate's bundled lib).
         if: ${{ matrix.job.arch == 'aarch64' }}
         shell: bash
         run: echo "SODIUM_LIB_DIR=$VCPKG_ROOT/installed/${{ matrix.job.vcpkg-triplet }}/lib" >> "$GITHUB_ENV"
@@ -348,7 +348,7 @@ jobs:
         # in-process (docs/modesk/tailcat-inprocess.md). The Windows CMake
         # install step bundles it next to modesk.exe. Pinned to the tailcat
         # main commit that added cmd/libtailcat; v0.7.0, the last release,
-        # has no C ABI é–³?switch to a release tag once upstream ships one.
+        # has no C ABI éˆ?switch to a release tag once upstream ships one.
         if: env.UPLOAD_ARTIFACT == 'true'
         shell: powershell
         run: |
@@ -380,7 +380,7 @@ jobs:
             } else {
               # windows/arm64 has no arm64 MinGW gcc; cross-compile with
               # llvm-mingw's aarch64-w64-mingw32 clang. It ships as an x64
-              # toolchain é–³?windows-11-arm runs it under built-in emulation.
+              # toolchain éˆ?windows-11-arm runs it under built-in emulation.
               $llvm = Join-Path $env:RUNNER_TEMP 'llvm-mingw'
               if (-not (Test-Path "$llvm\bin\aarch64-w64-mingw32-clang.exe")) {
                 $rel = Invoke-RestMethod 'https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest'
@@ -1772,7 +1772,7 @@ jobs:
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
           # temporary use debug sign config
           sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
-          # Build tailcat (mesh tunnel) for this ABI as libtailcat.so é–³?the
+          # Build tailcat (mesh tunnel) for this ABI as libtailcat.so éˆ?the
           # c-shared library src/tailcat.rs dlopen's in-process (see
           # docs/modesk/tailcat-inprocess.md). Staging it under the
           # libtailcat.so name (the only file name pattern Android packaging
@@ -2420,7 +2420,7 @@ jobs:
             fi
             # MoDesk: name the asset from the workflow VERSION. The deb is BUILT in
             # Cargo.toml's version (official upgrade chain), so the original filename
-            # carries 1.5.3 éˆ¥?downstream jobs (appimage/flatpak) and the artifact upload
+            # carries 1.5.3 â€?downstream jobs (appimage/flatpak) and the artifact upload
             # below reference the workflow VERSION, so the rename must use it too.
             for name in rustdesk*??.deb; do
               mv "$name" "MoDesk-${{ env.VERSION }}-${{ matrix.job.arch }}.deb"

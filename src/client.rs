@@ -1185,6 +1185,18 @@ impl Client {
                                     tc_addr,
                                     tc_port
                                 );
+                                // This is a second tunnel entry, built here
+                                // instead of inside connect(), so the punch
+                                // path's resolve never runs on a relayed
+                                // session -- and a symmetric-NAT peer (which
+                                // never answers the punch) always lands here.
+                                // Resolve the controller's public IP before the
+                                // loop can establish the tunnel, or the
+                                // controlled side audits the loopback bridge as
+                                // 127.0.0.1. Cached: one STUN query per process.
+                                let _ =
+                                    hbb_common::timeout(5000, crate::common::refresh_public_ipv4())
+                                        .await;
                                 // In-place retry loop (same policy as the
                                 // punch-path tunnel block in connect()):
                                 // Retry re-attempts forward+connect+handshake,
