@@ -2808,10 +2808,33 @@ pub async fn refresh_public_ipv4() -> Option<String> {
     if let Some(v) = PUBLIC_IPV4.get() {
         return Some(v.clone());
     }
+    // First: our self-hosted derper, speaking its Tailscale STUN variant. One
+    // ~30ms query wherever the client can reach hbbs -- the stock list below
+    // times out from many CN access networks and left the tunnel-audit IP
+    // empty (loopback fallback).
+    if let Some(host) = rendezvous_host() {
+        match stun_public_ipv4_tailnode(&host, DERPER_STUN_PORT).await {
+            Some(ip) => {
+                let _ = PUBLIC_IPV4.set(ip.clone());
+                log::info!(
+                    "resolved public ipv4 via STUN ({}:{}, tailnode): {}",
+                    host,
+                    DERPER_STUN_PORT,
+                    ip
+                );
+                return Some(ip);
+            }
+            None => log::warn!(
+                "public ipv4: no STUN answer from {}:{} (tailnode variant)",
+                host,
+                DERPER_STUN_PORT
+            ),
+        }
+    }
     let Ok(socket) = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], 0))).await else {
         return None;
     };
-    for srv in stun_candidates_for_public_ipv4().await {
+    for srv in hbb_common::webrtc::WebRTCStream::default_stun_servers() {
         let Ok(mut it) = tokio::net::lookup_host(&srv).await else {
             continue;
         };
@@ -2832,28 +2855,95 @@ pub async fn refresh_public_ipv4() -> Option<String> {
     None
 }
 
-/// STUN server candidates for [`refresh_public_ipv4`], most reliable first:
-/// the self-hosted derper's STUN endpoint (same host as the configured
-/// rendezvous server, UDP 3478 -- the derper deployment's STUN port), then
-/// the stock public list as fallback. The foreign public servers alone time
-/// out from many CN access networks within the 5s budget, which left the
-/// tunnel-audit's LoginRequest.my_ip empty and got encrypted tunnel sessions
-/// audited with the loopback address instead of the controller's real IP;
-/// wherever the client can reach hbbs it can reach this STUN too.
-async fn stun_candidates_for_public_ipv4() -> Vec<String> {
-    let mut servers = Vec::new();
-    let rendezvous = Config::get_option("custom-rendezvous-server");
-    let host = rendezvous
+/// STUN port of our derper deployment (the region's STUNPort).
+const DERPER_STUN_PORT: u16 = 3478;
+
+/// Host part of the configured rendezvous server -- the same machine as our
+/// derper, so its STUN endpoint is the same host on [`DERPER_STUN_PORT`].
+fn rendezvous_host() -> Option<String> {
+    let host = Config::get_option("custom-rendezvous-server")
         .split(':')
         .next()
         .unwrap_or_default()
         .trim()
         .to_owned();
-    if !host.is_empty() {
-        servers.push(format!("{}:3478", host));
+    if host.is_empty() {
+        None
+    } else {
+        Some(host)
     }
-    servers.extend(hbb_common::webrtc::WebRTCStream::default_stun_servers());
-    servers
+}
+
+/// Public IPv4 via our self-hosted derper's STUN, speaking Tailscale's STUN
+/// variant. derper is a Tailscale DERP server: it silently drops standard
+/// RFC 5389 binding requests (it counts them as "not_stun") and only answers
+/// requests carrying SOFTWARE="tailnode" plus a FINGERPRINT attribute whose
+/// CRC32 covers the header and the SOFTWARE attribute -- excluding the
+/// FINGERPRINT attribute header itself. A stock stunclient request is
+/// therefore ignored, which is why pointing the generic resolver at 3478
+/// produced nothing. Verified against the deployment before shipping.
+async fn stun_public_ipv4_tailnode(host: &str, port: u16) -> Option<String> {
+    use tokio::net::UdpSocket as TokioUdpSocket;
+    let sock = TokioUdpSocket::bind("0.0.0.0:0").await.ok()?;
+    let sw: &[u8] = b"tailnode";
+    let body_len = (4 + sw.len() + 8) as u16;
+    let mut req = Vec::with_capacity(20 + body_len as usize);
+    req.extend_from_slice(&0x0001u16.to_be_bytes());
+    req.extend_from_slice(&body_len.to_be_bytes());
+    req.extend_from_slice(&0x2112_A442u32.to_be_bytes());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    req.extend_from_slice(&nanos.to_be_bytes()[..8]);
+    req.extend_from_slice(&std::process::id().to_be_bytes());
+    req.extend_from_slice(&0x8022u16.to_be_bytes());
+    req.extend_from_slice(&(sw.len() as u16).to_be_bytes());
+    req.extend_from_slice(sw);
+    let crc = crc32_ieee(&req) ^ 0x5354_554E;
+    req.extend_from_slice(&0x8028u16.to_be_bytes());
+    req.extend_from_slice(&4u16.to_be_bytes());
+    req.extend_from_slice(&crc.to_be_bytes());
+    sock.send_to(&req, (host, port)).await.ok()?;
+    let mut buf = [0u8; 512];
+    let n = tokio::time::timeout(std::time::Duration::from_secs(2), sock.recv(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    let resp = &buf[..n];
+    if n < 20 || resp[..2] != [0x01, 0x01] {
+        return None;
+    }
+    let mut p = 20;
+    while p + 4 <= n {
+        let at = u16::from_be_bytes([resp[p], resp[p + 1]]);
+        let al = u16::from_be_bytes([resp[p + 2], resp[p + 3]]) as usize;
+        if p + 4 + al > n {
+            break;
+        }
+        if at == 0x0020 && al >= 8 {
+            let v = &resp[p + 4..p + 4 + al];
+            let ip = u32::from_be_bytes([v[4] ^ 0x21, v[5] ^ 0x12, v[6] ^ 0xA4, v[7] ^ 0x42]);
+            if ip != 0 && (ip >> 24) != 127 {
+                return Some(std::net::Ipv4Addr::from(ip).to_string());
+            }
+        }
+        p += 4 + al + ((4 - al % 4) % 4);
+    }
+    None
+}
+
+/// CRC32 (IEEE 802.3, as zlib.crc32) for the STUN FINGERPRINT attribute.
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let m = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & m);
+        }
+    }
+    !crc
 }
 
 /// The cached public IPv4 from [`refresh_public_ipv4`], or empty if it has not
