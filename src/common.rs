@@ -2858,15 +2858,26 @@ pub async fn refresh_public_ipv4() -> Option<String> {
 /// STUN port of our derper deployment (the region's STUNPort).
 const DERPER_STUN_PORT: u16 = 3478;
 
-/// Host part of the configured rendezvous server -- the same machine as our
-/// derper, so its STUN endpoint is the same host on [`DERPER_STUN_PORT`].
+/// Host part of the rendezvous server the client actually uses -- the same
+/// machine as our derper, so its STUN endpoint is the same host on
+/// [`DERPER_STUN_PORT`]. Resolved through the full chain
+/// ([`Config::get_rendezvous_server`]), not just the option: a zero-config
+/// controller (the MoDesk default build) leaves custom-rendezvous-server
+/// empty and still reaches the built-in default server -- whose host is the
+/// derper running the STUN we need here.
 fn rendezvous_host() -> Option<String> {
-    let host = Config::get_option("custom-rendezvous-server")
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+    let server = Config::get_rendezvous_server();
+    let host = if let Some(rest) = server.strip_prefix('[') {
+        // "[v6-literal]:port"
+        rest.split(']').next().unwrap_or_default().to_owned()
+    } else {
+        server
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
     if host.is_empty() {
         None
     } else {

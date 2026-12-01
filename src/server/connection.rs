@@ -1719,22 +1719,38 @@ impl Connection {
                 match crate::post_request_with_status(url.clone(), body.clone(), "").await {
                     Ok((status, text)) => {
                         if (200..300).contains(&status) {
-                            // Success is an empty body. hbbs reports handler
-                            // failures (e.g. a db write error) as 200 with an
-                            // {"error": ...} body - retryable: the server
-                            // releases the record's nonce when its write fails,
-                            // so trying again is what stores the record. Any
-                            // other nonempty body did not come from the audit
-                            // handler (a proxy interposing a 2xx maintenance
-                            // page, a malformed error) and must not be mistaken
-                            // for storage, so it is retried rather than dropped.
+                            // Success is an empty body (the stock pro hbbs
+                            // audit handler) or, with a Go rustdesk-api
+                            // backend, its JSON envelope
+                            // {"code":0,"message":"success"}. hbbs reports
+                            // handler failures (e.g. a db write error) as 200
+                            // with an {"error": ...} body - retryable: the
+                            // server releases the record's nonce when its
+                            // write fails, so trying again is what stores the
+                            // record. Any other nonempty body did not come
+                            // from the audit handler (a proxy interposing a
+                            // 2xx maintenance page, a malformed error) and must
+                            // not be mistaken for storage, so it is retried
+                            // rather than dropped.
                             if text.trim().is_empty() {
                                 return Ok(text);
                             }
-                            let server_err = serde_json::from_str::<Value>(&text)
-                                .ok()
+                            let parsed = serde_json::from_str::<Value>(&text).ok();
+                            let server_err = parsed
+                                .as_ref()
                                 .and_then(|v| v.get("error")?.as_str().map(|s| s.to_owned()))
                                 .filter(|e| !e.is_empty());
+                            if server_err.is_none() {
+                                let code_ok = parsed
+                                    .as_ref()
+                                    .and_then(|v| v.get("code"))
+                                    .map_or(false, |c| c.as_i64() == Some(0));
+                                if code_ok {
+                                    // The Go rustdesk-api stored the record;
+                                    // its envelope is the empty body's equal.
+                                    return Ok(text);
+                                }
+                            }
                             let (label, detail) = match &server_err {
                                 Some(e) => ("server error", e.as_str()),
                                 None => ("unexpected response body", text.as_str()),
