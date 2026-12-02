@@ -1,0 +1,42 @@
+# 分支详情页手动构建按钮（仅 web_trigger_* 事件，页面点击才会触发，
+# 与任何 git push / tag / 定时无关）。
+branch:
+  - buttons:
+      - name: 构建 MoDesk 安卓版
+        description: 产物 MoDesk-${VERSION}-<arch>.apk（libtailcat 隧道库内置）
+        event: web_trigger_build
+        isDefault: true
+        inputs:
+          VERSION:
+            name: 版本号
+            description: 与发布版号保持一致（如 1.5.3.2）
+            type: input
+            required: true
+            default: "1.5.3.2"
+          ABIS:
+            name: 构建 ABI（可多选）
+            type: select
+            multiple: true
+            default: aarch64
+            options:
+              - name: arm64-v8a（aarch64）
+                value: aarch64
+              - name: armeabi-v7a（armv7）
+                value: armv7
+              - name: x86_64
+                value: x86_64
+          FAT_APK:
+            name: 合并包（三 ABI 全选时有效）
+            description: 额外产出一个包含全部所选 ABI 的合并 APK
+            type: switch
+            default: "false"
+            options:
+              - name: 否
+                value: "false"
+              - name: 是
+                value: "true"
+          TAG:
+            name: Release Tag（可选）
+            description: 留空仅作为 commit 附件；填写则创建 Release 并上传 APK（须先推送该 tag）
+            type: input
+            required: false

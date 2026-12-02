@@ -1,0 +1,6 @@
+.git
+.temp
+target
+flutter/build
+**/target
+*.log

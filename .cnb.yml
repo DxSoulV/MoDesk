@@ -1,0 +1,115 @@
+# MoDesk 云构建（cnb.cool）
+#
+# 触发方式：仅手动。
+#   本文件不含任何 push / commit.add / branch.create / tag_push /
+#   pull_request / 定时 / issue.* 事件配置 —— 没有任何 git 操作或定时器
+#   能自动启动构建。唯一的入口是页面按钮（.cnb/web_trigger.yml 定义，
+#   触发本文件中的 web_trigger_build 事件）。
+#
+# 产物：分支 HEAD 的 commit 附件（必传）；若按钮参数 TAG 非空，
+#   额外创建 Release 并把 APK 挂到该 Tag 的 Release（要求该 Tag 已推到仓库）。
+"**":
+  web_trigger_build:
+    - name: modesk-android-cnb
+      label:
+        type: MOBUILD
+      runner:
+        cpus: 8
+      docker:
+        build:
+          dockerfile: .cnb/Dockerfile.android
+          by:
+            - .cnb/Dockerfile.android
+            - .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+          versionBy:
+            - .cnb/Dockerfile.android
+            - .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+        volumes:
+          # vcpkg 工具与已装产物：首次构建后，后续构建直接复用（缓存仅本节点内有效）
+          - /opt/artifacts
+          # cargo 目标缓存（各 ABI 子目录并存，按 ABI 增量复用）
+          - ./target
+          # gradle 发行版与依赖缓存
+          - /root/.gradle
+          # dart 包缓存
+          - /root/.pub-cache
+          # go 模块缓存（libtailcat 构建）
+          - /root/go
+          # gradle 自动生成的 debug 签名密钥保持稳定，APK 升级安装不冲突
+          - /root/.android
+      env:
+        # 默认值；按钮输入（VERSION/ABIS/FAT_APK/TAG）优先生效
+        VERSION: "1.5.3.2"
+        ABIS: "aarch64"
+        FAT_APK: "false"
+        VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+      stages:
+        - name: 环境信息
+          script: |
+            echo "VERSION=$VERSION ABIS=$ABIS FAT_APK=$FAT_APK TAG=${TAG:-}"
+            rustc --version
+            go version
+            java -version 2>&1 | head -1
+            flutter --version | head -2
+            df -h /
+        - name: JNI 声明检查
+          script: |
+            bad=0
+            grep -rnE --include='*.rs' 'fn Java_' src libs | grep -v 'fn Java_ffi_FFI_' && bad=1
+            grep -rl --include='*.kt' 'external fun' flutter/android \
+              | grep -vx 'flutter/android/app/src/main/kotlin/ffi.kt' && bad=1
+            grep -rn --include='*.rs' 'com/carriez' src libs && bad=1
+            if [ "$bad" = 1 ]; then
+              echo '::error Android natives must live in ffi.FFI (see AGENTS.md)'
+              exit 1
+            fi
+            echo ok
+        - name: 生成 bridge（flutter 3.22.3）
+          script: bash .cnb/scripts/gen_bridge.sh
+          timeout: 40m
+        - name: 准备 vcpkg（首次需克隆+bootstrap，之后走 /opt/artifacts 缓存）
+          script: |
+            set -e
+            if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
+              git init "$VCPKG_ROOT"
+              git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git
+              ok=1
+              for i in 1 2 3; do
+                git -C "$VCPKG_ROOT" fetch --depth 1 origin "$VCPKG_COMMIT_ID" && ok=0 && break
+                sleep 10
+              done
+              [ $ok -eq 0 ] || { echo 'vcpkg fetch failed'; exit 1; }
+              git -C "$VCPKG_ROOT" checkout FETCH_HEAD
+              "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+            fi
+            "$VCPKG_ROOT/vcpkg" version
+          timeout: 40m
+        - name: 构建安卓 APK
+          # vcpkg 全量在制品缓存；cargo/gradle 走卷缓存；失败自动重试 1 次
+          retry: 1
+          script: bash .cnb/scripts/build_android.sh
+          timeout: 8h
+        - name: 上传 APK 为 commit 附件
+          image: cnbcool/attachments:latest
+          settings:
+            type: UPLOAD
+            attachments: dist/*
+        - name: 创建 Release（仅在按钮填了 TAG 时执行）
+          if: '[ -n "$TAG" ]'
+          type: git:release
+          options:
+            tag: $TAG
+            title: MoDesk $VERSION
+            preRelease: true
+        - name: 上传 APK 到 Release（仅在按钮填了 TAG 时执行）
+          if: '[ -n "$TAG" ]'
+          image: cnbcool/attachments:latest
+          settings:
+            type: UPLOAD
+            tag: $TAG
+            attachments: dist/*
+      failStages:
+        - name: 失败提示
+          script: |
+            echo '构建失败。可在构建日志页使用「登录调试」进入现场排查；'
+            echo '镜像、vcpkg、gradle、cargo 卷缓存均已保留，重试成本更低。'
