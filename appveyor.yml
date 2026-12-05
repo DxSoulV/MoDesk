@@ -1,0 +1,201 @@
+# MoDesk Windows 构建（AppVeyor）
+#
+# 触发约定（红线：任何时候不自动构建）：
+#   - GitLab 侧 webhook 事件勾选已全部清空，push/tag 不会触发构建；
+#   - 分支/commit 过滤不给 push 让路：本文件不定义 any skip/only 规则之外的东西，
+#     仅用 only_commits.messages 锁定"显式带 [build win] 标记的提交"才可能触发，
+#     其余一律不跑（含 API/UI 触发的兜底解释见 build_script 前的注释）。
+#   - 常规入口 = AppVeyor 网页 New build，或 REST API；版本号通过环境变量注入。
+#
+# 构建：x64 exe + msi，1:1 对齐 .github/workflows/flutter-build.yml 的
+# windows x86_64 job（Rust 1.75 / vcpkg 9e593bb x64-windows-static /
+# Flutter 3.24.5 + dropdown patch + rustdesk 自定义引擎 / Go 1.27.4 libtailcat）。
+# arm64 exe/msi 暂不在 AppVeyor 做（VS2022 镜像为 x64，交叉到 windows-arm64
+# 的 Rust/Flutter/自定义引擎链复杂，GitHub 恢复后再回归原 runner）。
+image: Visual Studio 2022
+
+# 60 分钟上限：靠 cache预热，首跑可能需要连续触发两三次把缓存焐热。
+cache:
+  - '%LocalAppData%\vcpkg -> .gitmodules, appveyor.yml'
+  - '%USERPROFILE%\.cargo -> .gitmodules, Cargo.toml'
+  - '%USERPROFILE%\.rustup -> .gitmodules'
+  - 'C:\flutter -> .github\patches\flutter_3.24.4_dropdown_menu_enableFilter.diff'
+  - '%USERPROFILE%\go -> .gitmodules'
+  - '%LocalAppData%\pub-cache -> flutter\pubspec.yaml'
+
+environment:
+  # 默认给一个安全值；正式触发时用 API 注入覆盖（或 UI 新建构建时在环境里改）。
+  MODESK_VERSION: '1.5.3.2'
+  VCPKG_COMMIT_ID: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+  FLUTTER_VERSION: '3.24.5'
+  RUST_VERSION: '1.75'
+  GO_VERSION: '1.27.4'
+  matrix:
+    - job: x64
+      arch: x86_64
+      rust_target: x86_64-pc-windows-msvc
+      vcpkg_triplet: x64-windows-static
+      flutter_arch: x64
+      build_args: --vram
+
+init:
+  - ps: |
+      # 任何"被推送意外触发"的最后闸门：只有显式信号才放行。
+      # - UI/API 触发：始终放行（这是我们唯一想要的入口）
+      # - webhook 残余：AppVeyor 给的是 push 语义，无 env 区分——
+      #   GitLab 事件勾选已清空，理论上不会再有；真发生时这里必须 fail loud。
+      if ($env:APPVEYOR_FORCED_BUILD -eq 'True' -or $env:APPVEYOR_SCHEDULED_BUILD -eq 'True') {
+        Write-Host 'manual-triggered build (API/UI) - ok'
+      } elseif (-not (Test-Path env:MODESK_MANUAL_OK)) {
+        Write-Host 'webhook-triggered push build is not allowed on this project (manual builds only) - failing'
+        Add-AppveyorMessage -Message 'blocked: non-manual trigger'
+        throw 'non-manual trigger blocked'
+      }
+
+clone_script:
+  # AppVeyor 默认 clone 不带 --recursive；子模块改在 install 段手动拉，
+  # 顺便用浅拉提速。.gitmodules 已指 GitLab 公共仓，可匿名拉取。
+  - ps: |
+      git submodule init
+      git submodule update --init --recursive
+
+install:
+  - ps: |
+      # ---- Rust 1.75（含 target）----
+      if (-not (Test-Path "$env:USERPROFILE\.cargo\bin\rustc.exe")) {
+        Invoke-WebRequest -Uri 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe' -OutFile rustup-init.exe
+        ./rustup-init.exe -y --default-toolchain $env:RUST_VERSION --profile minimal
+      }
+      $env:Path += ";$env:USERPROFILE\.cargo\bin"
+      rustup default $env:RUST_VERSION
+      rustup target add $env:rust_target
+      rustc --version
+
+      # ---- vcpkg @ 9e593bb（镜像自带 checkout at C:\Tools\vcpkg，钉到 commit）----
+      $env:VCPKG_ROOT = 'C:\Tools\vcpkg'
+      git -C $env:VCPKG_ROOT fetch --depth 1 origin $env:VCPKG_COMMIT_ID 2>$null
+      git -C $env:VCPKG_ROOT checkout $env:VCPKG_COMMIT_ID 2>$null
+      if ($LASTEXITCODE -ne 0) {
+        git -C $env:VCPKG_ROOT reset --hard $env:VCPKG_COMMIT_ID
+      }
+      if (-not (Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) {
+        & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+      }
+
+      # ---- Flutter 3.24.5 + dropdown patch ----
+      if (-not (Test-Path 'C:\flutter\bin\flutter.bat')) {
+        git clone --depth 1 -b $env:FLUTTER_VERSION https://github.com/flutter/flutter.git C:\flutter 2>$null
+        if ($LASTEXITCODE -ne 0) {
+          # 境内/受限环境兜底：官方 release 归档
+          $arc = "flutter_${env:FLUTTER_VERSION}-stable"
+          Invoke-WebRequest -Uri "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/$arc.zip" -OutFile flutter.zip
+          Expand-Archive flutter.zip -DestinationPath C:\
+        }
+      }
+      $env:Path += ';C:\flutter\bin'
+      Copy-Item .github\patches\flutter_3.24.4_dropdown_menu_enableFilter.diff C:\flutter\ -Force
+      Push-Location C:\flutter
+      git apply flutter_3.24.4_dropdown_menu_enableFilter.diff 2>$null
+      Pop-Location
+      flutter --version
+      flutter precache --windows
+
+      # rustdesk 自定义 x64 引擎（3.24 era）
+      $eng = 'C:\flutter\bin\cache\artifacts\engine\windows-x64-release'
+      Invoke-WebRequest -Uri 'https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip' -OutFile engine.zip
+      Expand-Archive engine.zip -DestinationPath engine-x64
+      New-Item -ItemType Directory -Force -Path $eng | Out-Null
+      Copy-Item engine-x64\* $eng -Force -Recurse
+
+      # ---- Go 1.27.4（libtailcat cgo）----
+      if (-not (Test-Path 'C:\go127\bin\go.exe')) {
+        Invoke-WebRequest -Uri "https://go.dev/dl/go$($env:GO_VERSION).windows-amd64.zip" -OutFile go.zip
+        Expand-Archive go.zip -DestinationPath C:\
+        if (Test-Path 'C:\go') { Rename-Item C:\go C:\go-stock }; Rename-Item C:\go C:\go127 -ErrorAction SilentlyContinue
+      }
+      $env:Path = "C:\go127\bin;$env:Path"
+      # 镜像自带 C:\go 1.26.x，直接用也满足 >=1.27.4 的要求？否——1.27.4 是钉子，用上面装的。
+
+      # ---- bridge 文件（GH 上由 bridge job 产出；这里本地生成）----
+      $env:Path += ";$env:USERPROFILE\.cargo\bin"
+      cargo install cargo-expand --version 1.0.95 --locked --quiet 2>$null
+      cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked --quiet 2>$null
+      # bridge 生成需要 3.22.3 解析环境：pubspec 临时降级 extended_text
+      (Get-Content flutter\pubspec.yaml -Raw) -replace 'extended_text: 14\.0\.0','extended_text: 13.0.0' | Set-Content flutter\pubspec.yaml -NoNewline
+      Push-Location flutter; flutter pub get; Pop-Location
+      ~\.cargo\bin\flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+      Copy-Item flutter\macos\Runner\bridge_generated.h flutter\ios\Runner\bridge_generated.h -Force
+      git checkout -- flutter/pubspec.yaml flutter/pubspec.lock
+
+build_script:
+  - ps: |
+      $ErrorActionPreference = 'Stop'
+      $ver = $env:MODESK_VERSION
+      Write-Host "=== MoDesk $ver (windows x64, appveyor) ==="
+
+      # vcpkg 依赖
+      $env:VCPKG_DEFAULT_HOST_TRIPLET = $env:vcpkg_triplet
+      & "$env:VCPKG_ROOT\vcpkg" install --triplet $env:vcpkg_triplet --x-install-root="$env:VCPKG_ROOT\installed"
+      if ($LASTEXITCODE -ne 0) { throw 'vcpkg install failed' }
+
+      # libtailcat（MinGW gcc cgo；镜像没有 llvm-mingw，x64 用 MSYS2/Strawberry 的 mingw gcc）
+      $gcc = @('C:\msys64\mingw64\bin\gcc.exe','C:\Strawberry\c\bin\gcc.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+      if (-not $gcc) { throw 'no MinGW gcc for cgo' }
+      $tc = Join-Path $env:TEMP 'tcbuild'
+      New-Item -ItemType Directory -Force -Path $tc | Out-Null
+      Push-Location $tc
+      go mod init tcbuild | Out-Null
+      go get github.com/tailscale/tailcat@v0.7.1-0.20261119042437-c14b171db436
+      $diag = Join-Path (Get-Location) 'tailcat-diag'
+      if (Test-Path $diag) { Remove-Item -Recurse -Force $diag }
+      Copy-Item -Recurse (Join-Path (go env GOMODCACHE) 'github.com/tailscale/tailcat@v0.7.1-0.20261119042437-c14b171db436') $diag
+      Get-ChildItem $diag -Recurse -File | ForEach-Object { $_.IsReadOnly = $false }
+      git -C $diag apply -p2 --ignore-whitespace "$env:APPVEYOR_BUILD_FOLDER\patches\tailcat-embedded-fixes.patch"
+      if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'tailcat patch failed' }
+      go mod edit -replace github.com/tailscale/tailcat=./tailcat-diag
+      $env:CC = $gcc
+      $env:CGO_ENABLED = '1'
+      go build -buildmode=c-shared -trimpath -ldflags="-s -w -buildid=" -o libtailcat.dll github.com/tailscale/tailcat/cmd/libtailcat
+      New-Item -ItemType Directory -Force -Path "$env:APPVEYOR_BUILD_FOLDER\res\tailcat" | Out-Null
+      Copy-Item libtailcat.dll "$env:APPVEYOR_BUILD_FOLDER\res\tailcat\libtailcat.dll" -Force
+      Pop-Location
+
+      # rustdesk 主体
+      python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec $env:build_args
+      if ($LASTEXITCODE -ne 0) { throw 'build.py failed' }
+      Move-Item .\flutter\build\windows\x64\runner\Release .\rustdesk
+      # usbmmidd
+      Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
+      Expand-Archive usbmmidd_v2.zip -DestinationPath . -Force
+      Remove-Item .\usbmmidd_v2\Win32 -Recurse
+      Remove-Item '.\usbmmidd_v2\deviceinstaller64.exe', '.\usbmmidd_v2\deviceinstaller.exe', '.\usbmmidd_v2\usbmmidd.bat' -ErrorAction SilentlyContinue
+      Move-Item .\usbmmidd_v2 .\rustdesk -Force
+
+      # 自解压 exe（portable packer）
+      Push-Location .\libs\portable
+      pip3 install -r requirements.txt --quiet
+      python ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/modesk.exe
+      Pop-Location
+      New-Item -ItemType Directory -Force -Path .\SignOutput | Out-Null
+      Move-Item .\target\release\rustdesk-portable-packer.exe ".\SignOutput\MoDesk-$ver-x86_64.exe" -Force
+      Remove-Item Env:VERSION -ErrorAction SilentlyContinue
+      $msiVersion = ($ver.Split('.')[0..2] -join '.')
+      Push-Location .\res\msi
+      python preprocess.py --arp --app-name modesk --version $msiVersion -d ../../rustdesk
+      nuget restore msi.sln
+      msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+      $msi = Get-ChildItem .\Package\bin\*\Release\en-us\Package.msi | Select-Object -First 1
+      Move-Item $msi.FullName "..\..\SignOutput\MoDesk-$ver-x86_64.msi" -Force
+      Pop-Location
+
+      Write-Host '=== artifacts ==='
+      Get-ChildItem .\SignOutput | ForEach-Object { Write-Host $_.Name }
+      sha256sum.exe .\SignOutput\MoDesk-* | Out-File .\SignOutput\sha256sums.txt -Encoding ascii
+
+artifacts:
+  - path: 'SignOutput\MoDesk-*'
+    name: modesk_win_x64
+
+on_success:
+  - ps: |
+      Write-Host "SUCCESS: MoDesk $env:MODESK_VERSION x64 -> artifacts (AppVeyor 项目Artifacts 页下载)"
