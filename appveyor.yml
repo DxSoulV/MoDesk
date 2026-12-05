@@ -72,7 +72,11 @@ install:
       }
       rustup default $env:RUST_VERSION
       rustup target add $env:rust_target
-      rustc --version; cargo --version
+      # minimal profile 不带 rustfmt，而 bridge codegen 内部会调 rustfmt 格式化
+      # 生成的 bridge_generated.rs；缺了它 codegen 在 22 分钟处失败。
+      rustup component add rustfmt --toolchain $env:RUST_VERSION
+      if ($LASTEXITCODE -ne 0) { throw 'rustfmt component install failed' }
+      rustc --version; cargo --version; cargo fmt --version
 
       # ---- vcpkg @ 9e593bb（镜像自带 checkout，钉 commit + bootstrap）----
       $env:VCPKG_ROOT = 'C:\Tools\vcpkg'
