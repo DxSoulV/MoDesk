@@ -16,6 +16,10 @@ FAT_APK="${FAT_APK:-false}"
 : "${ABIS:?ABIS 未设置}"
 : "${VERSION:?VERSION 未设置}"
 
+# 二进制里报告给用户的版本号：hbb_common 的 gen_version() 读 MODESK_VERSION
+# 覆盖 Cargo.toml（否则 APK 内置版本会是 Cargo.toml 的 1.5.3，与 --build-name 不一致）
+export MODESK_VERSION="$VERSION"
+
 NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
 JNILIBS="flutter/android/app/src/main/jniLibs"
 mkdir -p dist

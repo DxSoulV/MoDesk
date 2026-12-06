@@ -20,7 +20,7 @@ ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 # ---- Rust 1.75 + cargo 工具（rsproxy 镜像）----
 ENV RUSTUP_DIST_SERVER=https://rsproxy.cn \
     RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup
-RUN curl --proto '=https' --tlsv1.2 -sSf https://rsproxy.cn/rust-init.sh \
+RUN curl --proto '=https' --tlsv1.2 -sSf https://rsproxy.cn/rustup-init.sh \
       | sh -s -- -y --default-toolchain 1.75 \
  && rustup component add rustfmt \
  && cargo install cargo-ndk --version 3.1.2 --locked \
