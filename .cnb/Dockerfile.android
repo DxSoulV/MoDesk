@@ -66,13 +66,13 @@ RUN curl -fsSL -o /tmp/f322.tar.xz \
  && tar -C /opt -xf /tmp/f324.tar.xz && rm -f /tmp/f324.tar.xz
 COPY .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff \
      /tmp/flutter_3.24.4_dropdown_menu_enableFilter.diff
+ENV PATH=/opt/flutter/bin:/usr/local/go/bin:/root/.cargo/bin:$PATH
 RUN cd /opt/flutter \
  && git apply /tmp/flutter_3.24.4_dropdown_menu_enableFilter.diff \
  && rm -f /tmp/flutter_3.24.4_dropdown_menu_enableFilter.diff \
  && flutter precache --android \
  && flutter --version | head -2 \
  && /opt/flutter-3.22.3/bin/flutter --version | head -2
-ENV PATH=/opt/flutter/bin:$PATH
 
 # vcpkg 根：运行时由流水线克隆填充（卷缓存）
 ENV VCPKG_ROOT=/opt/artifacts/vcpkg
