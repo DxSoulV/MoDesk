@@ -11,7 +11,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bash ca-certificates clang cmake curl g++ g++-multilib gcc \
-      git libclang-dev libunwind-dev llvm-dev \
+      git libclang-dev libssl-dev libunwind-dev llvm-dev \
       nasm ninja-build openjdk-17-jdk-headless pkg-config \
       python3 tree unzip wget xz-utils zip build-essential \
     && rm -rf /var/lib/apt/lists/*
