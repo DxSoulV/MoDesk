@@ -11,15 +11,7 @@ gradle.settingsEvaluated { settings ->
         maven { url = aliyun.google }
         maven { url = aliyun.central }
     }
-}
-
-allprojects {
-    buildscript.repositories {
-        maven { url = aliyun.google }
-        maven { url = aliyun.central }
-        maven { url = aliyun.jcenter }
-    }
-    repositories {
+    settings.dependencyResolutionManagement.repositories {
         maven { url = aliyun.google }
         maven { url = aliyun.central }
         maven { url = aliyun.jcenter }
