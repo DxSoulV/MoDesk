@@ -5,7 +5,7 @@ def aliyun = [
     jcenter: 'https://maven.aliyun.com/repository/public',
 ]
 
-gradle.settingsEvaluated { settings ->
+gradle.beforeSettings { settings ->
     settings.pluginManagement.repositories {
         clear()
         maven { url = aliyun.gradlePlugin }
