@@ -11,7 +11,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO_ROOT="$PWD"
 
+# web_trigger 多选按分号传值；也兼容手写逗号分隔的按钮默认值。
 ABIS="${ABIS//;/ }"
+ABIS="${ABIS//,/ }"
 FAT_APK="${FAT_APK:-false}"
 : "${ABIS:?ABIS 未设置}"
 : "${VERSION:?VERSION 未设置}"
