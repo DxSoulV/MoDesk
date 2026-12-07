@@ -7,11 +7,14 @@ def aliyun = [
 
 gradle.settingsEvaluated { settings ->
     settings.pluginManagement.repositories {
+        clear()
         maven { url = aliyun.gradlePlugin }
         maven { url = aliyun.google }
         maven { url = aliyun.central }
+        maven { url = aliyun.jcenter }
     }
     settings.dependencyResolutionManagement.repositories {
+        clear()
         maven { url = aliyun.google }
         maven { url = aliyun.central }
         maven { url = aliyun.jcenter }
