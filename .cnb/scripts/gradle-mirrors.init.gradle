@@ -1,0 +1,28 @@
+def mirror = { url -> repositories.maven { it.url = url } }
+def aliyun = [
+    google: 'https://maven.aliyun.com/repository/google',
+    central: 'https://maven.aliyun.com/repository/central',
+    gradlePlugin: 'https://maven.aliyun.com/repository/gradle-plugin',
+    jcenter: 'https://maven.aliyun.com/repository/public',
+]
+
+gradle.settingsEvaluated { settings ->
+    settings.pluginManagement.repositories {
+        mirror(aliyun.gradlePlugin)
+        mirror(aliyun.google)
+        mirror(aliyun.central)
+    }
+}
+
+allprojects {
+    buildscript.repositories {
+        mirror(aliyun.google)
+        mirror(aliyun.central)
+        mirror(aliyun.jcenter)
+    }
+    repositories {
+        mirror(aliyun.google)
+        mirror(aliyun.central)
+        mirror(aliyun.jcenter)
+    }
+}
