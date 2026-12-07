@@ -5,19 +5,25 @@ def aliyun = [
     jcenter: 'https://maven.aliyun.com/repository/public',
 ]
 
+def useMirrors = { repos ->
+    repos.clear()
+    repos.maven { url = aliyun.gradlePlugin }
+    repos.maven { url = aliyun.google }
+    repos.maven { url = aliyun.central }
+    repos.maven { url = aliyun.jcenter }
+}
+
 gradle.settingsEvaluated { settings ->
-    settings.pluginManagement.repositories {
-        clear()
-        maven { url = aliyun.gradlePlugin }
-        maven { url = aliyun.google }
-        maven { url = aliyun.central }
-        maven { url = aliyun.jcenter }
-    }
-    settings.dependencyResolutionManagement.repositories {
+    useMirrors(settings.pluginManagement.repositories)
+    settings.dependencyResolutionManagement.repositories.with {
         clear()
         maven { url = aliyun.google }
         maven { url = aliyun.central }
         maven { url = aliyun.jcenter }
         maven { url = 'https://jitpack.io' }
     }
+}
+
+gradle.beforeProject { project ->
+    useMirrors(project.buildscript.repositories)
 }
