@@ -11,6 +11,17 @@ REPO_ROOT="$PWD"
 
 : "${VERSION:?VERSION 未设置}"
 export MODESK_VERSION="$VERSION"
+
+# build.rs 生成 src/version.rs，但 target 卷缓存命中时不会重跑 build script；
+# 从干净 checkout 构建前先显式生成，避免 rustc 找不到 VERSION/BUILD_DATE。
+rust_build_script="$(find target -path '*/release/build/rustdesk-*/build-script-build' -type f -print -quit 2>/dev/null || true)"
+if [ -n "$rust_build_script" ]; then
+  "$rust_build_script"
+else
+  cargo build --locked --release -q 2>/dev/null || true
+fi
+: "${MODESK_VERSION:?}"
+test -f src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
 export VCPKG_ROOT="${VCPKG_ROOT:-/opt/artifacts/vcpkg}"
 mkdir -p dist res/tailcat
 
