@@ -39,8 +39,8 @@ if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
   "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 fi
 # 卷里是 git fetch --depth 1 的浅克隆；vcpkg baseline 引用其它 tree 对象时会
-# read-tree 失败。子模块引用要能取到任意历史对象，修复后 vcpkg 才能正常解析版本。
-if [ -d "$VCPKG_ROOT/.git/shallow" ] && [ -f "$VCPKG_ROOT/.git/shallow" ]; then
+# read-tree 失败。按 git 实际报告补全历史，才能让 vcpkg 解析版本。
+if git -C "$VCPKG_ROOT" rev-parse --is-shallow-repository 2>/dev/null | grep -q true; then
   git -C "$VCPKG_ROOT" fetch --unshallow --tags -q || \
     git -C "$VCPKG_ROOT" fetch --depth=2147483647 --tags -q
 fi

@@ -83,8 +83,8 @@
               "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
             fi
             # 首次按 --depth 1 抓取，缓存复用后 vcpkg 需要读其它 baseline tree，
-            # 浅克隆会 read-tree 失败；补全历史后再交给 vcpkg。
-            if [ -f "$VCPKG_ROOT/.git/shallow" ]; then
+            # 浅克隆会 read-tree 失败；按 git 实际状态补全历史后再交给 vcpkg。
+            if git -C "$VCPKG_ROOT" rev-parse --is-shallow-repository 2>/dev/null | grep -q true; then
               git -C "$VCPKG_ROOT" fetch --unshallow --tags -q || \
                 git -C "$VCPKG_ROOT" fetch --depth=2147483647 --tags -q
             fi
