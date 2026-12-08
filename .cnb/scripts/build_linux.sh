@@ -16,7 +16,7 @@ export MODESK_VERSION="$VERSION"
 # 从干净 checkout 构建前先显式生成，避免 rustc 找不到 VERSION/BUILD_DATE。
 rust_build_script="$(find target -path '*/release/build/rustdesk-*/build-script-build' -type f -print -quit 2>/dev/null || true)"
 if [ -n "$rust_build_script" ]; then
-  "$rust_build_script"
+  CARGO_CFG_TARGET_OS="" CARGO_CFG_TARGET_ARCH="" "$rust_build_script" 2>/dev/null || true
 else
   cargo build --locked --release -q 2>/dev/null || true
 fi
