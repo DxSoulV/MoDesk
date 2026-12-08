@@ -7,7 +7,7 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      bash build-essential ca-certificates clang cmake curl dpkg-dev fakeroot file \
+      autoconf automake bash build-essential ca-certificates clang cmake curl dpkg-dev fakeroot file \
       g++ gcc git libasound2-dev libayatana-appindicator3-dev libclang-dev \
       libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libgtk-3-dev libpulse-dev \
       libssl-dev libunwind-dev libva-dev libxcb-icccm4-dev libxcb-image0-dev \
