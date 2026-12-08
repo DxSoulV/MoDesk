@@ -17,21 +17,20 @@ ABIS="${ABIS//,/ }"
 FAT_APK="${FAT_APK:-false}"
 : "${ABIS:?ABIS 未设置}"
 : "${VERSION:?VERSION 未设置}"
+if [ "$FAT_APK" = "true" ] && [ "$(echo $ABIS | wc -w)" -lt 3 ]; then
+  echo "FAT_APK=true 但未全选三 ABI，关闭合并包"
+  FAT_APK=false
+fi
 
 # 二进制里报告给用户的版本号：hbb_common 的 gen_version() 读 MODESK_VERSION
 # 覆盖 Cargo.toml（否则 APK 内置版本会是 Cargo.toml 的 1.5.3，与 --build-name 不一致）
 export MODESK_VERSION="$VERSION"
 
-# build.rs 生成 src/version.rs，但 target 卷缓存命中时不会重跑 build script；
-# 从干净 checkout 构建前先显式生成，避免 rustc 找不到 VERSION/BUILD_DATE。
-rust_build_script="$(find target -path '*/release/build/rustdesk-*/build-script-build' -type f -print -quit 2>/dev/null || true)"
-if [ -n "$rust_build_script" ]; then
-  CARGO_CFG_TARGET_OS="" CARGO_CFG_TARGET_ARCH="" "$rust_build_script" 2>/dev/null || true
-else
-  cargo build --locked --release -q 2>/dev/null || true
-fi
-: "${MODESK_VERSION:?}"
-test -f src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
+# build.rs 的 gen_version() 写 src/version.rs，但 target 卷缓存命中时 cargo 认为
+# build script 是 fresh，不再重跑；干净 checkout 里就没有这个文件。按相同格式直接写出。
+printf 'pub const VERSION: &str = "%s";\n#[allow(dead_code)]\npub const BUILD_DATE: &str = "%s";\n' \
+  "$VERSION" "$(date '+%Y-%m-%d %H:%M')" > src/version.rs
+test -s src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
 
 NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
 JNILIBS="flutter/android/app/src/main/jniLibs"

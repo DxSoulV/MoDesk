@@ -9,9 +9,12 @@
 branch:
   - buttons:
       - name: 构建 MoDesk 安卓版
-        description: 产物 MoDesk-${VERSION}-<arch>.apk（libtailcat 隧道库内置）
+        description: 产物 MoDesk-${VERSION}-<arch>.apk / -universal.apk（libtailcat 隧道库内置）
         event: web_trigger_android
         isDefault: true
+        env:
+          ABIS: "aarch64;armv7;x86_64"
+          FAT_APK: "true"
         inputs:
           VERSION:
             name: 版本号
@@ -23,7 +26,7 @@ branch:
             name: 构建 ABI（可多选）
             type: select
             multiple: true
-            default: aarch64
+            default: "aarch64;armv7;x86_64"
             options:
               - name: arm64-v8a（aarch64）
                 value: aarch64
@@ -48,7 +51,7 @@ branch:
             required: false
 
       - name: 构建 MoDesk Linux 版
-        description: 产物 MoDesk-${VERSION}-x86_64.deb（libtailcat 隧道库内置）
+        description: 产物 MoDesk-${VERSION}-x86_64.{deb,rpm}（libtailcat 隧道库内置）
         event: web_trigger_linux
         inputs:
           VERSION:

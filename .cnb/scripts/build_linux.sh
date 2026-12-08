@@ -12,16 +12,11 @@ REPO_ROOT="$PWD"
 : "${VERSION:?VERSION 未设置}"
 export MODESK_VERSION="$VERSION"
 
-# build.rs 生成 src/version.rs，但 target 卷缓存命中时不会重跑 build script；
-# 从干净 checkout 构建前先显式生成，避免 rustc 找不到 VERSION/BUILD_DATE。
-rust_build_script="$(find target -path '*/release/build/rustdesk-*/build-script-build' -type f -print -quit 2>/dev/null || true)"
-if [ -n "$rust_build_script" ]; then
-  CARGO_CFG_TARGET_OS="" CARGO_CFG_TARGET_ARCH="" "$rust_build_script" 2>/dev/null || true
-else
-  cargo build --locked --release -q 2>/dev/null || true
-fi
-: "${MODESK_VERSION:?}"
-test -f src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
+# build.rs 的 gen_version() 写 src/version.rs，但 target 卷缓存命中时 cargo 认为
+# build script 是 fresh，不再重跑；干净 checkout 里就没有这个文件。按相同格式直接写出。
+printf 'pub const VERSION: &str = "%s";\n#[allow(dead_code)]\npub const BUILD_DATE: &str = "%s";\n' \
+  "$VERSION" "$(date '+%Y-%m-%d %H:%M')" > src/version.rs
+test -s src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
 export VCPKG_ROOT="${VCPKG_ROOT:-/opt/artifacts/vcpkg}"
 mkdir -p dist res/tailcat
 
@@ -42,6 +37,12 @@ if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
   [ $ok -eq 0 ] || { echo 'vcpkg fetch failed'; exit 1; }
   git -C "$VCPKG_ROOT" checkout FETCH_HEAD
   "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+fi
+# 卷里是 git fetch --depth 1 的浅克隆；vcpkg baseline 引用其它 tree 对象时会
+# read-tree 失败。按 git 实际报告补全历史，才能让 vcpkg 解析版本。
+if git -C "$VCPKG_ROOT" rev-parse --is-shallow-repository 2>/dev/null | grep -q true; then
+  git -C "$VCPKG_ROOT" fetch --unshallow --tags -q || \
+    git -C "$VCPKG_ROOT" fetch --depth=2147483647 --tags -q
 fi
 "$VCPKG_ROOT/vcpkg" version
 
@@ -68,12 +69,31 @@ ls -l res/tailcat/libtailcat.so
 
 echo "==================== build.py（flutter linux + deb） ===================="
 # build.py 在 Ubuntu 上判定 packaging 分支为 deb，产物为仓库根目录的 rustdesk-<cargo version>.deb
-python3 build.py --flutter --hwcodec --vram
+python3 build.py --flutter --hwcodec --unix-file-copy-paste
 
 deb="$(ls -1t rustdesk*.deb ../rustdesk*.deb 2>/dev/null | head -1 || true)"
 [ -n "$deb" ] || { echo "::error 未找到 deb 产物"; ls -l; exit 1; }
 cp "$deb" "dist/MoDesk-$VERSION-x86_64.deb"
 
+echo "==================== rpm（Fedora） ===================="
+pushd "$REPO_ROOT"
+HBB="$PWD" rpmbuild ./res/rpm-flutter.spec -bb
+shopt -s nullglob
+for f in "$HOME"/rpmbuild/RPMS/x86_64/rustdesk*.rpm; do
+  cp "$f" "dist/MoDesk-$VERSION-x86_64.rpm"
+done
+rm -f "$HOME"/rpmbuild/RPMS/x86_64/rustdesk*.rpm
+shopt -u nullglob
+
+echo "==================== rpm（openSUSE） ===================="
+HBB="$PWD" rpmbuild ./res/rpm-flutter-suse.spec -bb
+shopt -s nullglob
+for f in "$HOME"/rpmbuild/RPMS/x86_64/rustdesk*.rpm; do
+  cp "$f" "dist/MoDesk-$VERSION-x86_64-suse.rpm"
+done
+shopt -u nullglob
+popd
+
 echo "==================== 产物 ===================="
 ls -l dist/
-sha256sum dist/*.deb | tee dist/sha256sums.txt
+sha256sum dist/* | tee dist/sha256sums.txt
