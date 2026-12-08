@@ -40,8 +40,8 @@
       env:
         # 默认值；按钮输入（VERSION/ABIS/FAT_APK/TAG）优先生效
         VERSION: "1.5.3.2"
-        ABIS: "aarch64"
-        FAT_APK: "false"
+        ABIS: "aarch64;armv7;x86_64"
+        FAT_APK: "true"
         VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
       stages:
         - name: 环境信息
@@ -138,8 +138,8 @@
           - /root/.pub-cache
           # go 模块缓存（libtailcat 构建）
           - /root/go
-          # cargo 注册表缓存
-          - /root/.cargo
+          # cargo 注册表缓存：只挂 registry，避免覆盖镜像里的 /root/.cargo/bin（rustc/cargo）
+          - /root/.cargo/registry
       env:
         # 默认值；按钮输入（VERSION/TAG）优先生效
         VERSION: "1.5.3.2"

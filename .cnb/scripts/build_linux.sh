@@ -74,6 +74,25 @@ deb="$(ls -1t rustdesk*.deb ../rustdesk*.deb 2>/dev/null | head -1 || true)"
 [ -n "$deb" ] || { echo "::error 未找到 deb 产物"; ls -l; exit 1; }
 cp "$deb" "dist/MoDesk-$VERSION-x86_64.deb"
 
+echo "==================== rpm（Fedora） ===================="
+pushd "$REPO_ROOT"
+HBB="$PWD" rpmbuild ./res/rpm-flutter.spec -bb
+shopt -s nullglob
+for f in "$HOME"/rpmbuild/RPMS/x86_64/rustdesk*.rpm; do
+  cp "$f" "dist/MoDesk-$VERSION-x86_64.rpm"
+done
+rm -f "$HOME"/rpmbuild/RPMS/x86_64/rustdesk*.rpm
+shopt -u nullglob
+
+echo "==================== rpm（openSUSE） ===================="
+HBB="$PWD" rpmbuild ./res/rpm-flutter-suse.spec -bb
+shopt -s nullglob
+for f in "$HOME"/rpmbuild/RPMS/x86_64/rustdesk*.rpm; do
+  cp "$f" "dist/MoDesk-$VERSION-x86_64-suse.rpm"
+done
+shopt -u nullglob
+popd
+
 echo "==================== 产物 ===================="
 ls -l dist/
-sha256sum dist/*.deb | tee dist/sha256sums.txt
+sha256sum dist/* | tee dist/sha256sums.txt

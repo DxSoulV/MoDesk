@@ -17,6 +17,10 @@ ABIS="${ABIS//,/ }"
 FAT_APK="${FAT_APK:-false}"
 : "${ABIS:?ABIS 未设置}"
 : "${VERSION:?VERSION 未设置}"
+if [ "$FAT_APK" = "true" ] && [ "$(echo $ABIS | wc -w)" -lt 3 ]; then
+  echo "FAT_APK=true 但未全选三 ABI，关闭合并包"
+  FAT_APK=false
+fi
 
 # 二进制里报告给用户的版本号：hbb_common 的 gen_version() 读 MODESK_VERSION
 # 覆盖 Cargo.toml（否则 APK 内置版本会是 Cargo.toml 的 1.5.3，与 --build-name 不一致）
