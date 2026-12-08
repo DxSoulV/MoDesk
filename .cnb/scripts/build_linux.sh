@@ -12,16 +12,11 @@ REPO_ROOT="$PWD"
 : "${VERSION:?VERSION 未设置}"
 export MODESK_VERSION="$VERSION"
 
-# build.rs 生成 src/version.rs，但 target 卷缓存命中时不会重跑 build script；
-# 从干净 checkout 构建前先显式生成，避免 rustc 找不到 VERSION/BUILD_DATE。
-rust_build_script="$(find target -path '*/release/build/rustdesk-*/build-script-build' -type f -print -quit 2>/dev/null || true)"
-if [ -n "$rust_build_script" ]; then
-  CARGO_CFG_TARGET_OS="" CARGO_CFG_TARGET_ARCH="" "$rust_build_script" 2>/dev/null || true
-else
-  cargo build --locked --release -q 2>/dev/null || true
-fi
-: "${MODESK_VERSION:?}"
-test -f src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
+# build.rs 的 gen_version() 写 src/version.rs，但 target 卷缓存命中时 cargo 认为
+# build script 是 fresh，不再重跑；干净 checkout 里就没有这个文件。按相同格式直接写出。
+printf 'pub const VERSION: &str = "%s";\n#[allow(dead_code)]\npub const BUILD_DATE: &str = "%s";\n' \
+  "$VERSION" "$(date '+%Y-%m-%d %H:%M')" > src/version.rs
+test -s src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
 export VCPKG_ROOT="${VCPKG_ROOT:-/opt/artifacts/vcpkg}"
 mkdir -p dist res/tailcat
 
