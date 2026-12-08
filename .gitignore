@@ -76,3 +76,4 @@ flutter/web/
 /res/tailcat/libtailcat.h
 /res/tailcat/tailcat
 /res/tailcat/tailcat.exe
+flutter/*.sh
