@@ -11,7 +11,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO_ROOT="$PWD"
 
+# web_trigger 多选按分号传值；也兼容手写逗号分隔的按钮默认值。
 ABIS="${ABIS//;/ }"
+ABIS="${ABIS//,/ }"
 FAT_APK="${FAT_APK:-false}"
 : "${ABIS:?ABIS 未设置}"
 : "${VERSION:?VERSION 未设置}"
@@ -24,6 +26,11 @@ NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
 JNILIBS="flutter/android/app/src/main/jniLibs"
 mkdir -p dist
 
+# CNB 构建节点直接访问 repo.maven.apache.org 会被限流（429）；
+# Gradle init script 把官方仓库映射到国内镜像，不动仓库自带的 android/*.gradle。
+export GRADLE_USER_HOME="${GRADLE_USER_HOME:-/root/.gradle}"
+mkdir -p "$GRADLE_USER_HOME"
+cp "$REPO_ROOT/.cnb/scripts/gradle-mirrors.init.gradle" "$GRADLE_USER_HOME/init.gradle"
 echo "== 参数：ABIS=[$ABIS] VERSION=$VERSION FAT_APK=$FAT_APK"
 
 # 与 GH job 相同的两处 sed：加大 gradle JVM；临时 debug 签名

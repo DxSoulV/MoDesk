@@ -1,0 +1,29 @@
+def aliyun = [
+    google: 'https://maven.aliyun.com/repository/google',
+    central: 'https://maven.aliyun.com/repository/central',
+    gradlePlugin: 'https://maven.aliyun.com/repository/gradle-plugin',
+    jcenter: 'https://maven.aliyun.com/repository/public',
+]
+
+def useMirrors = { repos ->
+    repos.clear()
+    repos.maven { url = aliyun.gradlePlugin }
+    repos.maven { url = aliyun.google }
+    repos.maven { url = aliyun.central }
+    repos.maven { url = aliyun.jcenter }
+}
+
+gradle.settingsEvaluated { settings ->
+    useMirrors(settings.pluginManagement.repositories)
+    settings.dependencyResolutionManagement.repositories.with {
+        clear()
+        maven { url = aliyun.google }
+        maven { url = aliyun.central }
+        maven { url = aliyun.jcenter }
+        maven { url = 'https://jitpack.io' }
+    }
+}
+
+gradle.beforeProject { project ->
+    useMirrors(project.buildscript.repositories)
+}
