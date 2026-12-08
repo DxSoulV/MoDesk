@@ -69,7 +69,7 @@ ls -l res/tailcat/libtailcat.so
 
 echo "==================== build.py（flutter linux + deb） ===================="
 # build.py 在 Ubuntu 上判定 packaging 分支为 deb，产物为仓库根目录的 rustdesk-<cargo version>.deb
-python3 build.py --flutter --hwcodec --vram
+python3 build.py --flutter --hwcodec --unix-file-copy-paste
 
 deb="$(ls -1t rustdesk*.deb ../rustdesk*.deb 2>/dev/null | head -1 || true)"
 [ -n "$deb" ] || { echo "::error 未找到 deb 产物"; ls -l; exit 1; }
