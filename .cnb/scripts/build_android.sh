@@ -22,6 +22,17 @@ FAT_APK="${FAT_APK:-false}"
 # 覆盖 Cargo.toml（否则 APK 内置版本会是 Cargo.toml 的 1.5.3，与 --build-name 不一致）
 export MODESK_VERSION="$VERSION"
 
+# build.rs 生成 src/version.rs，但 target 卷缓存命中时不会重跑 build script；
+# 从干净 checkout 构建前先显式生成，避免 rustc 找不到 VERSION/BUILD_DATE。
+rust_build_script="$(find target -path '*/release/build/rustdesk-*/build-script-build' -type f -print -quit 2>/dev/null || true)"
+if [ -n "$rust_build_script" ]; then
+  CARGO_CFG_TARGET_OS="" CARGO_CFG_TARGET_ARCH="" "$rust_build_script" 2>/dev/null || true
+else
+  cargo build --locked --release -q 2>/dev/null || true
+fi
+: "${MODESK_VERSION:?}"
+test -f src/version.rs || { echo "::error 生成 src/version.rs 失败"; exit 1; }
+
 NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
 JNILIBS="flutter/android/app/src/main/jniLibs"
 mkdir -p dist
