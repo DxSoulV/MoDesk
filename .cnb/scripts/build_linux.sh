@@ -43,6 +43,12 @@ if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
   git -C "$VCPKG_ROOT" checkout FETCH_HEAD
   "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 fi
+# 卷里是 git fetch --depth 1 的浅克隆；vcpkg baseline 引用其它 tree 对象时会
+# read-tree 失败。子模块引用要能取到任意历史对象，修复后 vcpkg 才能正常解析版本。
+if [ -d "$VCPKG_ROOT/.git/shallow" ] && [ -f "$VCPKG_ROOT/.git/shallow" ]; then
+  git -C "$VCPKG_ROOT" fetch --unshallow --tags -q || \
+    git -C "$VCPKG_ROOT" fetch --depth=2147483647 --tags -q
+fi
 "$VCPKG_ROOT/vcpkg" version
 
 echo "==================== vcpkg 依赖（x64-linux） ===================="

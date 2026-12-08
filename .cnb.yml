@@ -82,6 +82,12 @@
               git -C "$VCPKG_ROOT" checkout FETCH_HEAD
               "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
             fi
+            # 首次按 --depth 1 抓取，缓存复用后 vcpkg 需要读其它 baseline tree，
+            # 浅克隆会 read-tree 失败；补全历史后再交给 vcpkg。
+            if [ -f "$VCPKG_ROOT/.git/shallow" ]; then
+              git -C "$VCPKG_ROOT" fetch --unshallow --tags -q || \
+                git -C "$VCPKG_ROOT" fetch --depth=2147483647 --tags -q
+            fi
             "$VCPKG_ROOT/vcpkg" version
           timeout: 40m
         - name: 构建安卓 APK
