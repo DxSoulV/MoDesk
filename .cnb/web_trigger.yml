@@ -21,7 +21,7 @@ branch:
             description: 与发布版号保持一致（如 1.5.3.2），同时写入二进制内置版本
             type: input
             required: true
-            default: "1.5.4.1"
+            default: "1.5.5.1"
           ABIS:
             name: 构建 ABI（可多选）
             type: select
@@ -59,7 +59,7 @@ branch:
             description: 与发布版号保持一致（如 1.5.3.2），同时写入二进制内置版本
             type: input
             required: true
-            default: "1.5.4.1"
+            default: "1.5.5.1"
           TAG:
             name: Release Tag（可选）
             description: 留空仅作为 commit 附件；填写则创建 Release 并上传 deb（须先推送该 tag）
