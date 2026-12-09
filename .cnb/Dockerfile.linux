@@ -9,11 +9,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       autoconf automake bash build-essential ca-certificates clang cmake curl dpkg-dev fakeroot file \
       g++ gcc git libasound2-dev libayatana-appindicator3-dev libclang-dev \
+      libdrm-dev libegl1-mesa-dev libgles2-mesa-dev \
       libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libgtk-3-dev libpulse-dev \
       libssl-dev libunwind-dev libva-dev libtool libxcb-icccm4-dev libxcb-image0-dev \
       libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev libxcb-shape0-dev \
       libxcb-xfixes0-dev libxdo-dev libxfixes-dev libxkbcommon-dev llvm-dev nasm \
-      ninja-build patchelf pkg-config python3 python3-pip rpm tree unzip wget xz-utils zip \
+      meson ninja-build patchelf pkg-config python3 python3-pip rpm tree unzip wget xz-utils zip \
     && rm -rf /var/lib/apt/lists/*
 # Flutter SDK 由 tar 解包，owner 与运行时用户不同；git 需要放行才能读出版本号。
 RUN git config --global --add safe.directory '*'
