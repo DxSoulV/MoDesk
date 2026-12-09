@@ -66,13 +66,14 @@ env:
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_CMAKE_VERSION: "4.3.0"
   ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836" # 2025.01.13, got "/opt/artifacts/vcpkg/vcpkg: No such file or directory" with latest version
-  # MoDesk build version: <official-release>.testN (test/release sequence:
-  # 1.5.3.test1, test2, ...). Keep MODESK_VERSION in sync with VERSION:
-  # gen_version() (libs/hbb_common, src/version.rs is generated per build)
-  # reads MODESK_VERSION so the binary reports the test version while
-  # Cargo.toml stays the official semver.
-  VERSION: "1.5.4"
-  MODESK_VERSION: "1.5.4"
+  # MoDesk build version: <official-release>.releaseN (version scheme since
+  # 1.5.4: track the upstream baseline plus one patch digit — upstream 1.5.4 ->
+  # first MoDesk release is 1.5.4.1, then 1.5.4.2, ...). Keep MODESK_VERSION in
+  # sync with VERSION: gen_version() (libs/hbb_common, src/version.rs is
+  # generated per build) reads MODESK_VERSION so the binary reports the MoDesk
+  # version while Cargo.toml stays the official semver.
+  VERSION: "1.5.4.1"
+  MODESK_VERSION: "1.5.4.1"
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
