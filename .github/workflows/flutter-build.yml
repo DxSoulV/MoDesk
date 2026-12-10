@@ -253,6 +253,25 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: "MoDesk: make unzip available (arm64 Windows image ships none)"
+        # windows-11-vs2026-arm64 镜像（20261207.238）里 Git/系统 PATH 都没有 unzip，
+        # subosito/flutter-action 的 setup.sh 用 unzip 解 SDK 包，缺了就整步失败。
+        # 先找镜像里现成的 unzip（Git for Windows / MSYS2），都没有再用 choco 装。
+        if: ${{ matrix.job.arch == 'aarch64' }}
+        shell: pwsh
+        run: |
+          if (Get-Command unzip -ErrorAction SilentlyContinue) { Write-Host 'unzip already available'; exit 0 }
+          foreach ($d in @('C:\Program Files\Git\usr\bin', 'C:\msys64\usr\bin')) {
+            if (Test-Path (Join-Path $d 'unzip.exe')) {
+              Add-Content -Path $env:GITHUB_PATH -Value $d
+              Write-Host "unzip provided by $d"
+              exit 0
+            }
+          }
+          Write-Host 'no bundled unzip found, installing via Chocolatey'
+          choco install unzip -y --no-progress
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { throw 'unzip is still unavailable' }
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
@@ -2656,9 +2675,12 @@ jobs:
           # Resolve by glob, not from env.VERSION: build.py names the deb from Cargo.toml, so a
           # hardcoded name fails with a bare exit 1 the first time those two drift.
           shopt -s nullglob
-          debs=(rustdesk-*-${{ matrix.job.arch }}.deb)
+          # MoDesk: 上游此处 glob 是 rustdesk-*-<arch>.deb，但本仓在上一步已把 deb
+          # 改名为 MoDesk-<VERSION>-<arch>.deb（品牌化），所以这里按 arch 后缀匹配，
+          # 不绑定前缀，改名前后两种命名都能命中。
+          debs=(*-${{ matrix.job.arch }}.deb)
           if [ "${#debs[@]}" -ne 1 ]; then
-            echo "::error::expected one rustdesk-*-${{ matrix.job.arch }}.deb, found ${#debs[@]}: ${debs[*]-none}"
+            echo "::error::expected one *-${{ matrix.job.arch }}.deb, found ${#debs[@]}: ${debs[*]-none}"
             exit 1
           fi
           deb="${debs[0]}"
@@ -2733,7 +2755,10 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          pkgs=(res/rustdesk-${{ env.VERSION }}*.zst)
+          # MoDesk: 上一步已把 makepkg 产物改名为 MoDesk-<VERSION>-<arch>.pkg.tar.zst，
+          # 且 makepkg 用的是 Cargo.toml 的 1.5.5，与 workflow 的 1.5.5.1 不同，
+          # 所以这里两种前缀都收，不绑定版本号。
+          pkgs=(res/MoDesk-*.zst res/rustdesk-*.zst)
           if [ "${#pkgs[@]}" -eq 0 ]; then
             echo "::error::no archlinux package was built"
             exit 1
