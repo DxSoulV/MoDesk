@@ -572,9 +572,10 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA == 'true'
         shell: powershell
         run: |
-          $reportedVersion = (& ".\rustdesk\rustdesk.exe" --version | Out-String).Trim()
+          # MoDesk: Flutter Windows 的 BINARY_NAME 是 modesk，产物里没有 rustdesk.exe。
+          $reportedVersion = (& ".\rustdesk\modesk.exe" --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) {
-            throw "rustdesk --version exited with $LASTEXITCODE"
+            throw "modesk --version exited with $LASTEXITCODE"
           }
           if ($reportedVersion -cne $env:VERSION) {
             throw "RustDesk reports version '$reportedVersion', expected '$env:VERSION'"
