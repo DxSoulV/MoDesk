@@ -21,6 +21,13 @@ on:
 # in this file!
 
 env:
+  # MoDesk: .gitmodules 指向 cnb 私有仓，GitHub runner 上没有凭据，子模块拉取会
+  # 因 "could not read Username for 'https://cnb.cool'" 失败。这里用 git 的
+  # 环境变量配置把该地址重写到公开镜像（DxSoulV/MoDesk-hbb_common），
+  # 不新增 checkout 步骤，也就不增加与上游合并时的冲突面。
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: "url.https://github.com/DxSoulV/MoDesk-hbb_common.insteadOf"
+  GIT_CONFIG_VALUE_0: "https://cnb.cool/loiiev/MoDesk-hbb_common"
   SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503, also 1.78 has ABI change which causes our sciter version not working, https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
   RUST_VERSION: "1.75" # sciter failed on m1 with 1.78 because of https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
   MAC_RUST_VERSION: "1.81" # 1.81 is requred for macos, because of https://github.com/yury/cidre requires 1.81
