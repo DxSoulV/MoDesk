@@ -1,16 +1,11 @@
 name: MoDesk Client Build
 
 # MoDesk 客户端构建工作流
-# 触发方式：
-#   1) workflow_dispatch —— 在 GitHub Actions 页面手动点 Run 触发
-#   2) push 打 v* tag —— 打 v 开头的 tag 时自动构建并发 Release
-# 普通 git push 不触发任何构建（避免白白消耗 Actions 时长）
+# 触发方式：**仅** workflow_dispatch —— 在 GitHub Actions 页面手动点 Run
+# 不设 push / tag / schedule 触发：CI 一律手动，避免误构建与 Actions 时长消耗
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
 
 permissions:
   contents: write
