@@ -11,6 +11,12 @@ on:
         default: true
 
 env:
+  # MoDesk: 与 flutter-build.yml 同一处理——.gitmodules 指向 cnb 私有仓，GitHub
+  # runner 无凭据，用 git 环境变量配置把子模块地址重写到公开镜像。
+  # 这是独立的 reusable workflow，调用方的 env 不会继承，必须自己声明。
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: "url.https://github.com/DxSoulV/MoDesk-hbb_common.insteadOf"
+  GIT_CONFIG_VALUE_0: "https://cnb.cool/loiiev/MoDesk-hbb_common"
   CARGO_EXPAND_VERSION: "1.0.95"
   FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
   RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503
