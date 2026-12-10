@@ -12,6 +12,23 @@ on:
       publish-update-metadata:
         type: boolean
         default: false
+      # MoDesk: 以下可选输入默认全 true，保持与上游完全一致的行为。
+      # 只在需要"只跑某几个平台"时在 dispatch 表单里取消勾选。
+      version:
+        type: string
+        default: ""
+      windows:
+        type: boolean
+        default: true
+      linux:
+        type: boolean
+        default: true
+      android:
+        type: boolean
+        default: true
+      apple:
+        type: boolean
+        default: true
 
 # NOTE: F-Droid builder script 'flutter/build_fdroid.sh' reads environment
 # variables from this workflow!
@@ -79,8 +96,10 @@ env:
   # sync with VERSION: gen_version() (libs/hbb_common, src/version.rs is
   # generated per build) reads MODESK_VERSION so the binary reports the MoDesk
   # version while Cargo.toml stays the official semver.
-  VERSION: "1.5.5.1"
-  MODESK_VERSION: "1.5.5.1"
+  # MoDesk: VERSION 可由 workflow_dispatch 的 version 输入覆盖，留空则用默认值。
+  # 约定为四段式（官方版本 + 1 位修订号）；MSI 只取前三段。
+  VERSION: "${{ inputs.version != '' && inputs.version || '1.5.5.1' }}"
+  MODESK_VERSION: "${{ inputs.version != '' && inputs.version || '1.5.5.1' }}"
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
@@ -197,6 +216,7 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
+    if: ${{ inputs.windows }}
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -748,6 +768,7 @@ jobs:
 
   # The fallback for the flutter version, we use Sciter for 32bit Windows.
   build-for-windows-sciter:
+    if: ${{ inputs.windows }}
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.os }}
@@ -974,7 +995,7 @@ jobs:
             ./SignOutput/MoDesk-*.exe
 
   build-rustdesk-ios:
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.apple }}
     name: build rustdesk ios ipa
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -1097,6 +1118,7 @@ jobs:
 
 
   build-for-macOS:
+    if: ${{ inputs.apple }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -1582,7 +1604,7 @@ jobs:
       - build-for-windows-flutter
       - build-for-windows-sciter
     runs-on: ubuntu-latest
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.windows && inputs.apple }}
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -1663,6 +1685,7 @@ jobs:
           files: MoDesk-${{ env.VERSION }}-unsigned.tar.gz
 
   build-rustdesk-android:
+    if: ${{ inputs.android }}
     needs: [generate-bridge]
     name: build rustdesk android apk ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
@@ -2026,7 +2049,7 @@ jobs:
   build-rustdesk-android-universal:
     needs: [build-rustdesk-android]
     name: build rustdesk android universal apk
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.android }}
     runs-on: ubuntu-24.04
     env:
       reltype: release
@@ -2249,6 +2272,7 @@ jobs:
             signed-apk/MoDesk-${{ env.VERSION }}-universal${{ env.suffix }}.apk
 
   build-rustdesk-linux:
+    if: ${{ inputs.linux }}
     needs: [generate-bridge]
     name: build rustdesk linux ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.on }}
@@ -2791,7 +2815,7 @@ jobs:
   # the drm backend and libdrmtap, off until allow-drm-capture is on.
   # Built only when uploading (nightly, tags), as build-rustdesk-linux builds aarch64.
   build-rustdesk-linux-riscv64:
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.linux }}
     needs: [generate-bridge]
     name: build rustdesk linux riscv64
     runs-on: ubuntu-24.04
@@ -3078,7 +3102,7 @@ jobs:
           path: ${{ env.DEB }}
 
   build-rustdesk-linux-sciter:
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.linux }}
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.on }}
     name: build-rustdesk-linux-sciter ${{ matrix.job.target }}
@@ -3350,7 +3374,7 @@ jobs:
     name: Build appimage ${{ matrix.job.target }}
     needs: [build-rustdesk-linux]
     runs-on: ubuntu-22.04
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.linux }}
     strategy:
       fail-fast: false
       matrix:
@@ -3415,7 +3439,7 @@ jobs:
       - build-rustdesk-linux
       - build-rustdesk-linux-sciter
     runs-on: ${{ matrix.job.on }}
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ inputs.upload-artifact && inputs.linux }}
     strategy:
       fail-fast: false
       matrix:

@@ -3,9 +3,33 @@ name: MoDesk Client Build
 # MoDesk 客户端构建工作流
 # 触发方式：**仅** workflow_dispatch —— 在 GitHub Actions 页面手动点 Run
 # 不设 push / tag / schedule 触发：CI 一律手动，避免误构建与 Actions 时长消耗
+#
+# 平台勾选：只跑某几个平台时，在 Run workflow 表单里取消对应勾选即可。
+# 四个平台默认全开，行为与上游一致。
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，四段式如 1.5.5.1；留空用默认 1.5.5.1'
+        required: false
+        default: ''
+      windows:
+        description: '构建 Windows（exe/msi/sciter）'
+        type: boolean
+        default: true
+      linux:
+        description: '构建 Linux（deb/rpm/AppImage/Flatpak/riscv64）'
+        type: boolean
+        default: true
+      android:
+        description: '构建 Android（apk）'
+        type: boolean
+        default: true
+      apple:
+        description: '构建 Apple（macOS dmg / iOS）'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -19,3 +43,8 @@ jobs:
       upload-tag: ${{ github.ref_name }}
       # 非官方 rustdesk/rustdesk 仓库不发布更新元数据
       publish-update-metadata: false
+      version: ${{ inputs.version }}
+      windows: ${{ inputs.windows }}
+      linux: ${{ inputs.linux }}
+      android: ${{ inputs.android }}
+      apple: ${{ inputs.apple }}
