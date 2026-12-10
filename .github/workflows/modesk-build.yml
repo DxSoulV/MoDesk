@@ -19,7 +19,3 @@ jobs:
       upload-tag: ${{ github.ref_name }}
       # 非官方 rustdesk/rustdesk 仓库不发布更新元数据
       publish-update-metadata: false
-      # 只要 Windows 产物；Linux 由 cnb 出包，避免托管 runner 跨编译拖垮整轮
-      linux-build: false
-      # 不自动建 Release（会建 tag 并公开未签名产物），产物走 Actions artifact
-      publish-release: false
