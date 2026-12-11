@@ -4,14 +4,24 @@ name: MoDesk Client Build
 # 触发方式：**仅** workflow_dispatch —— 在 GitHub Actions 页面手动点 Run
 # 不设 push / tag / schedule 触发：CI 一律手动，避免误构建与 Actions 时长消耗
 #
-# 平台勾选：只跑某几个平台时，在 Run workflow 表单里取消对应勾选即可。
-# 四个平台默认全开，行为与上游一致。
+# 选择粒度：
+#   1) 四个平台布尔是粗筛（windows / linux / android / apple）
+#   2) only 是精筛，逗号分隔：`job` = 该作业全部架构，`job:arch` = 只跑那一腿
+#      例：linux,linux-sciter:x86_64,appimage,flatpak,android:armv7
+#      留空 = 不精筛，按平台粗筛全跑（与上游默认行为一致）
+#   3) release 控制是否创建/更新 GitHub Release 与 tag；false 时只留 workflow artifact
+#
+# tag 规则：版本号非空 → v<版本号>（已存在则更新该 Release 并覆盖同名产物，
+#           不存在则新建 tag + Release）；留空 → 沿用分支名。
+#
+# check-inputs 先跑（约 10 秒）：版本号格式、only 白名单、依赖完整性任一不过
+# 就立刻失败，一个构建作业都不会启动，避免填错表单浪费算力。
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号，四段式如 1.5.5.1；留空用默认 1.5.5.1'
+        description: '版本号，四段式如 1.5.5.2；留空用默认 1.5.5.1，tag 沿用分支名'
         required: false
         default: ''
       windows:
@@ -30,17 +40,167 @@ on:
         description: '构建 Apple（macOS dmg / iOS）'
         type: boolean
         default: true
+      only:
+        description: '精筛，留空=全跑。逗号分隔：linux,linux-sciter:x86_64,android:armv7'
+        required: false
+        default: ''
+      release:
+        description: '创建/更新 GitHub Release 与 tag（关掉则只上传 artifact）'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 jobs:
+  check-inputs:
+    name: Validate inputs
+    runs-on: ubuntu-latest
+    outputs:
+      only_clean: ${{ steps.check.outputs.only_clean }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Check version / only / dependencies
+        id: check
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          ONLY: ${{ inputs.only }}
+          WINDOWS: ${{ inputs.windows }}
+          LINUX: ${{ inputs.linux }}
+          ANDROID: ${{ inputs.android }}
+          APPLE: ${{ inputs.apple }}
+          RELEASE: ${{ inputs.release }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # 作业 key -> 允许的架构（空 = 该作业不分架构）
+          allowed_arches() {
+            case "$1" in
+              windows-flutter)   echo "x86_64 aarch64" ;;
+              windows-sciter)    echo "x86" ;;
+              linux)             echo "x86_64 aarch64" ;;
+              linux-riscv64)     echo "" ;;
+              linux-sciter)      echo "x86_64 armv7" ;;
+              appimage)          echo "x86_64 aarch64" ;;
+              flatpak)           echo "x86_64 x86_64-sciter aarch64" ;;
+              android)           echo "aarch64 armv7 x86_64" ;;
+              android-universal) echo "" ;;
+              macos)             echo "x86_64 aarch64" ;;
+              ios)               echo "aarch64" ;;
+              publish-unsigned)  echo "" ;;
+              publish-metadata)  echo "" ;;
+              *) return 1 ;;
+            esac
+          }
+
+          if [ -n "$VERSION" ]; then
+            if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' <<<"$VERSION"; then
+              echo "::error::版本号必须是四段式（如 1.5.5.2），当前：'$VERSION'"
+              exit 1
+            fi
+            TAG="v$VERSION"
+          else
+            TAG="$REF_NAME"
+            echo "::notice::版本号留空，构建用默认 1.5.5.1，tag 沿用分支名 $TAG"
+          fi
+
+          declare -a KEYS=()
+          declare -a BARE=()
+          declare -a CLEAN=()
+          if [ -n "$ONLY" ]; then
+            # read -ra 会吃掉末尾空字段，所以先单独查多余逗号
+            if grep -Eq '(^,|,$|,,)' <<<"$ONLY"; then
+              echo "::error::only 里有多余的逗号：'$ONLY'"
+              exit 1
+            fi
+            IFS=',' read -ra TOKS <<<"$ONLY"
+            for t in "${TOKS[@]}"; do
+              t="$(echo "$t" | xargs)"
+              if [ -z "$t" ]; then
+                echo "::error::only 里有空 token（多余的逗号？）：'$ONLY'"
+                exit 1
+              fi
+              key="${t%%:*}"
+              arch=""
+              case "$t" in *:*) arch="${t#*:}" ;; esac
+              if ! arches="$(allowed_arches "$key")"; then
+                echo "::error::未知作业 key '$key'。可选：windows-flutter windows-sciter linux linux-riscv64 linux-sciter appimage flatpak android android-universal macos ios publish-unsigned publish-metadata"
+                exit 1
+              fi
+              if [ -n "$arch" ]; then
+                if [ -z "$arches" ]; then
+                  echo "::error::作业 '$key' 不分架构，不能写成 $t"
+                  exit 1
+                fi
+                ok=0
+                for a in $arches; do [ "$a" = "$arch" ] && ok=1; done
+                if [ "$ok" -ne 1 ]; then
+                  echo "::error::作业 '$key' 不支持架构 '$arch'（可选：$arches）"
+                  exit 1
+                fi
+              else
+                BARE+=("$key")
+              fi
+              KEYS+=("$key")
+              CLEAN+=("$t")
+            done
+
+            has_bare() { for b in "${BARE[@]-}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
+            has_key()  { for b in "${KEYS[@]-}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
+
+            # 下游作业必须连同上游一起选，否则 needs 被跳过、白跑一趟
+            if has_key appimage || has_key flatpak; then
+              if ! has_bare linux; then
+                echo "::error::选了 appimage/flatpak 就必须同时选 'linux'（不带 :arch，两个架构都要），否则它们的 needs 会被跳过"
+                exit 1
+              fi
+            fi
+            if has_key flatpak && ! has_bare linux-sciter; then
+              echo "::warning::flatpak 依赖 linux-sciter 作业。只选部分架构时 flatpak 可能被连带跳过；要确保它跑，请把 'linux-sciter' 整个选上（含 armv7，约 2 小时）"
+            fi
+            if has_key android-universal && ! has_bare android; then
+              echo "::error::选了 android-universal 就必须同时选 'android'（不带 :arch）"
+              exit 1
+            fi
+          fi
+
+          # 去掉空格后重新拼接，避免 ' linux ' 这类输入在 contains 匹配时静默失配
+          ONLY_CLEAN="$(IFS=,; echo "${CLEAN[*]-}")"
+          {
+            echo "only_clean=$ONLY_CLEAN"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### 本次构建计划"
+            echo ""
+            echo "- 版本号：\`${VERSION:-（默认 1.5.5.1）}\`"
+            echo "- Release tag：\`$TAG\`（release=$RELEASE）"
+            echo "- 平台粗筛：windows=$WINDOWS linux=$LINUX android=$ANDROID apple=$APPLE"
+            if [ -n "$ONLY_CLEAN" ]; then
+              echo "- 精筛 only：\`$ONLY_CLEAN\`"
+            else
+              echo "- 精筛 only：（空，按平台粗筛全跑）"
+            fi
+            echo ""
+            echo "基础设施作业（bridge / sbom / topmostwindow / validate-keys）恒跑。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "version=${VERSION:-<default>} tag=$TAG release=$RELEASE"
+          echo "platforms: windows=$WINDOWS linux=$LINUX android=$ANDROID apple=$APPLE"
+          echo "only=${ONLY_CLEAN:-<empty>}"
+
   build:
+    needs: check-inputs
     uses: ./.github/workflows/flutter-build.yml
     secrets: inherit
     with:
       upload-artifact: true
-      upload-tag: ${{ github.ref_name }}
+      # tag 跟版本号走：填了 1.5.5.2 就用 v1.5.5.2；已存在则更新该 Release、
+      # 覆盖同名产物；不存在则新建。留空则沿用分支名（老行为）。
+      upload-tag: ${{ needs.check-inputs.outputs.tag }}
       # 非官方 rustdesk/rustdesk 仓库不发布更新元数据
       publish-update-metadata: false
       version: ${{ inputs.version }}
@@ -48,3 +208,5 @@ jobs:
       linux: ${{ inputs.linux }}
       android: ${{ inputs.android }}
       apple: ${{ inputs.apple }}
+      only: ${{ needs.check-inputs.outputs.only_clean }}
+      release: ${{ inputs.release }}

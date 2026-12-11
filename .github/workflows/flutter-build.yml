@@ -29,6 +29,15 @@ on:
       apple:
         type: boolean
         default: true
+      # MoDesk: 精筛。留空=不按精筛；逗号分隔，`job` 表示该作业全部架构，
+      # `job:arch` 表示只跑那一腿。例：linux,linux-sciter:x86_64,android:armv7
+      only:
+        type: string
+        default: ''
+      # MoDesk: 是否创建/更新 GitHub Release 与 tag。false 时只上传 workflow artifact。
+      release:
+        type: boolean
+        default: true
 
 # NOTE: F-Droid builder script 'flutter/build_fdroid.sh' reads environment
 # variables from this workflow!
@@ -180,7 +189,7 @@ jobs:
 
       - name: Publish Release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && inputs.release
         with:
           prerelease: true
           tag_name: ${{ env.TAG_NAME }}
@@ -216,7 +225,7 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
-    if: ${{ inputs.windows }}
+    if: ${{ (inputs.windows) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',windows-flutter,') || contains(format(',{0},', inputs.only), format(',windows-flutter:{0},', matrix.job.arch))) }}
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -758,7 +767,7 @@ jobs:
 
       - name: Publish Release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
-        if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA != 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA != 'true' && inputs.release
         with:
           prerelease: true
           tag_name: ${{ env.TAG_NAME }}
@@ -768,7 +777,7 @@ jobs:
 
   # The fallback for the flutter version, we use Sciter for 32bit Windows.
   build-for-windows-sciter:
-    if: ${{ inputs.windows }}
+    if: ${{ (inputs.windows) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',windows-sciter,') || contains(format(',{0},', inputs.only), format(',windows-sciter:{0},', matrix.job.arch))) }}
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.os }}
@@ -987,7 +996,7 @@ jobs:
 
       - name: Publish Release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
-        if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA != 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA != 'true' && inputs.release
         with:
           prerelease: true
           tag_name: ${{ env.TAG_NAME }}
@@ -995,7 +1004,7 @@ jobs:
             ./SignOutput/MoDesk-*.exe
 
   build-rustdesk-ios:
-    if: ${{ inputs.upload-artifact && inputs.apple }}
+    if: ${{ (inputs.upload-artifact && inputs.apple) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',ios,') || contains(format(',{0},', inputs.only), format(',ios:{0},', matrix.job.arch))) }}
     name: build rustdesk ios ipa
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -1118,7 +1127,7 @@ jobs:
 
 
   build-for-macOS:
-    if: ${{ inputs.apple }}
+    if: ${{ (inputs.apple) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',macos,') || contains(format(',{0},', inputs.only), format(',macos:{0},', matrix.job.arch))) }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -1455,7 +1464,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish DMG package
-        if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA != 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA != 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -1466,7 +1475,7 @@ jobs:
   publish-signed-update-metadata:
     needs: [build-for-windows-flutter, build-for-windows-sciter, build-for-macOS]
     runs-on: ubuntu-22.04
-    if: ${{ inputs.upload-artifact && inputs.publish-update-metadata && github.repository == 'rustdesk/rustdesk' }}
+    if: ${{ (inputs.upload-artifact && inputs.publish-update-metadata && github.repository == 'rustdesk/rustdesk') && (inputs.only == '' || contains(format(',{0},', inputs.only), ',publish-metadata,')) }}
     concurrency:
       group: signed-update-${{ inputs.upload-tag }}
       cancel-in-progress: false
@@ -1565,6 +1574,7 @@ jobs:
             --release-base-url https://github.com/rustdesk/rustdesk/releases/download
 
       - name: Upload signed update artifacts
+        if: inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -1582,6 +1592,7 @@ jobs:
       # The release action replaces same-name assets, so keep published sidecars
       # until replacements are ready.
       - name: Upload signed update metadata signature
+        if: inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -1591,6 +1602,7 @@ jobs:
 
       # Clients discover the release through metadata, so publish it only after every referenced asset.
       - name: Publish signed update metadata
+        if: inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -1604,7 +1616,7 @@ jobs:
       - build-for-windows-flutter
       - build-for-windows-sciter
     runs-on: ubuntu-latest
-    if: ${{ inputs.upload-artifact && inputs.windows && inputs.apple }}
+    if: ${{ (inputs.upload-artifact && inputs.windows && inputs.apple) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',publish-unsigned,')) }}
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -1678,6 +1690,7 @@ jobs:
           tar czf MoDesk-${{ env.VERSION }}-unsigned.tar.gz *.dmg windows-x86_64 windows-aarch64 windows-x86 msi-template "${packer_template[@]}"
 
       - name: Publish unsigned app
+        if: inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -1685,7 +1698,7 @@ jobs:
           files: MoDesk-${{ env.VERSION }}-unsigned.tar.gz
 
   build-rustdesk-android:
-    if: ${{ inputs.android }}
+    if: ${{ (inputs.android) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',android,') || contains(format(',{0},', inputs.only), format(',android:{0},', matrix.job.arch))) }}
     needs: [generate-bridge]
     name: build rustdesk android apk ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
@@ -2029,7 +2042,7 @@ jobs:
           path: ${{steps.sign-rustdesk.outputs.signedReleaseFile}}
 
       - name: Publish signed apk package
-        if: env.ANDROID_SIGNING_KEY != null && env.UPLOAD_ARTIFACT == 'true'
+        if: env.ANDROID_SIGNING_KEY != null && env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -2038,7 +2051,7 @@ jobs:
             ${{steps.sign-rustdesk.outputs.signedReleaseFile}}
 
       - name: Publish unsigned apk package
-        if: env.ANDROID_SIGNING_KEY == null && env.UPLOAD_ARTIFACT == 'true'
+        if: env.ANDROID_SIGNING_KEY == null && env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -2049,7 +2062,7 @@ jobs:
   build-rustdesk-android-universal:
     needs: [build-rustdesk-android]
     name: build rustdesk android universal apk
-    if: ${{ inputs.upload-artifact && inputs.android }}
+    if: ${{ (inputs.upload-artifact && inputs.android) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',android-universal,')) }}
     runs-on: ubuntu-24.04
     env:
       reltype: release
@@ -2254,7 +2267,7 @@ jobs:
           path: ${{steps.sign-rustdesk.outputs.signedReleaseFile}}
 
       - name: Publish signed apk package
-        if: env.ANDROID_SIGNING_KEY != null && env.UPLOAD_ARTIFACT == 'true'
+        if: env.ANDROID_SIGNING_KEY != null && env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -2263,7 +2276,7 @@ jobs:
             ${{steps.sign-rustdesk.outputs.signedReleaseFile}}
 
       - name: Publish unsigned apk package
-        if: env.ANDROID_SIGNING_KEY == null && env.UPLOAD_ARTIFACT == 'true'
+        if: env.ANDROID_SIGNING_KEY == null && env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -2272,7 +2285,7 @@ jobs:
             signed-apk/MoDesk-${{ env.VERSION }}-universal${{ env.suffix }}.apk
 
   build-rustdesk-linux:
-    if: ${{ inputs.linux }}
+    if: ${{ (inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',linux,') || contains(format(',{0},', inputs.only), format(',linux:{0},', matrix.job.arch))) }}
     needs: [generate-bridge]
     name: build rustdesk linux ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.on }}
@@ -2726,7 +2739,7 @@ jobs:
         shell: bash
 
       - name: Publish debian/rpm package
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -2809,7 +2822,7 @@ jobs:
         shell: bash
 
       - name: Publish archlinux package
-        if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true'
+        if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -2826,7 +2839,7 @@ jobs:
   # the drm backend and libdrmtap, off until allow-drm-capture is on.
   # Built only when uploading (nightly, tags), as build-rustdesk-linux builds aarch64.
   build-rustdesk-linux-riscv64:
-    if: ${{ inputs.upload-artifact && inputs.linux }}
+    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',linux-riscv64,')) }}
     needs: [generate-bridge]
     name: build rustdesk linux riscv64
     runs-on: ubuntu-24.04
@@ -3097,7 +3110,7 @@ jobs:
           fi
 
       - name: Publish debian package
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -3113,7 +3126,7 @@ jobs:
           path: ${{ env.DEB }}
 
   build-rustdesk-linux-sciter:
-    if: ${{ inputs.upload-artifact && inputs.linux }}
+    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',linux-sciter,') || contains(format(',{0},', inputs.only), format(',linux-sciter:{0},', matrix.job.arch))) }}
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.on }}
     name: build-rustdesk-linux-sciter ${{ matrix.job.target }}
@@ -3409,7 +3422,7 @@ jobs:
           done
 
       - name: Publish debian package
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -3428,7 +3441,7 @@ jobs:
     name: Build appimage ${{ matrix.job.target }}
     needs: [build-rustdesk-linux]
     runs-on: ubuntu-22.04
-    if: ${{ inputs.upload-artifact && inputs.linux }}
+    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',appimage,') || contains(format(',{0},', inputs.only), format(',appimage:{0},', matrix.job.arch))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -3479,7 +3492,7 @@ jobs:
           done
 
       - name: Publish appimage package
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -3493,7 +3506,7 @@ jobs:
       - build-rustdesk-linux
       - build-rustdesk-linux-sciter
     runs-on: ${{ matrix.job.on }}
-    if: ${{ inputs.upload-artifact && inputs.linux }}
+    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',flatpak,') || contains(format(',{0},', inputs.only), format(',flatpak:{0}{1},', matrix.job.arch, matrix.job.suffix))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -3567,6 +3580,7 @@ jobs:
             flatpak build-bundle ./repo MoDesk-${{ env.VERSION }}-${{ matrix.job.arch }}${{ matrix.job.suffix }}.flatpak com.rustdesk.RustDesk
 
       - name: Publish flatpak package
+        if: inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -3658,7 +3672,7 @@ jobs:
           popd
 
       - name: Publish web
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: env.UPLOAD_ARTIFACT == 'true' && inputs.release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
