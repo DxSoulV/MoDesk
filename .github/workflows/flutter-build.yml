@@ -288,24 +288,11 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
-      - name: "MoDesk: make unzip available (arm64 Windows image ships none)"
-        # windows-11-vs2026-arm64 镜像（20261207.238）里 Git/系统 PATH 都没有 unzip，
-        # subosito/flutter-action 的 setup.sh 用 unzip 解 SDK 包，缺了就整步失败。
-        # 先找镜像里现成的 unzip（Git for Windows / MSYS2），都没有再用 choco 装。
-        if: ${{ matrix.job.arch == 'aarch64' }}
-        shell: pwsh
-        run: |
-          if (Get-Command unzip -ErrorAction SilentlyContinue) { Write-Host 'unzip already available'; exit 0 }
-          foreach ($d in @('C:\Program Files\Git\usr\bin', 'C:\msys64\usr\bin')) {
-            if (Test-Path (Join-Path $d 'unzip.exe')) {
-              Add-Content -Path $env:GITHUB_PATH -Value $d
-              Write-Host "unzip provided by $d"
-              exit 0
-            }
-          }
-          Write-Host 'no bundled unzip found, installing via Chocolatey'
-          choco install unzip -y --no-progress
-          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { throw 'unzip is still unavailable' }
+      - name: "MoDesk: make unzip available (Windows images may ship none)"
+        # windows-11-vs2026-arm64 一开始就缺 unzip；2026-12-11 起 windows-2022 也把
+        # unzip 从 Git/系统 PATH 里移除了（Git bash 还在，unzip 不在），setup.sh 解
+        # SDK 包直接失败。实现见 .github/actions/ensure-unzip（已有时秒退）。
+        uses: ./.github/actions/ensure-unzip
 
       - name: Install flutter
         id: flutter
@@ -878,6 +865,11 @@ jobs:
         uses: ./.github/actions/vcpkg-cache-save
         with:
           name: ${{ matrix.job.target }}
+
+      - name: "MoDesk: make unzip available (Windows images may ship none)"
+        # 下面的 Build 脚本要 `unzip usbmmidd_v2.zip`；windows-2022 新镜像里没有 unzip，
+        # 会在编译 17 分钟之后才挂在这一行（exit 127）。实现见 .github/actions/ensure-unzip。
+        uses: ./.github/actions/ensure-unzip
 
       - name: Build rustdesk
         id: build

@@ -1,0 +1,24 @@
+name: Ensure unzip is available on Windows
+description: >-
+  GitHub 的 Windows runner 镜像不保证 PATH 里有 unzip：windows-11-vs2026-arm64
+  一开始就缺，2026-12-11 起 windows-2022 也把 unzip 从 Git/系统 PATH 里移除了。
+  而 subosito/flutter-action 的 setup.sh 和本仓的 Build 脚本都要用它解压，
+  缺了就整步失败。这里先找镜像里现成的（Git for Windows / MSYS2），
+  没有再用 Chocolatey 装；已经可用时立即返回，零开销。
+runs:
+  using: composite
+  steps:
+    - name: Ensure unzip
+      shell: pwsh
+      run: |
+        if (Get-Command unzip -ErrorAction SilentlyContinue) { Write-Host 'unzip already available'; exit 0 }
+        foreach ($d in @('C:\Program Files\Git\usr\bin', 'C:\msys64\usr\bin')) {
+          if (Test-Path (Join-Path $d 'unzip.exe')) {
+            Add-Content -Path $env:GITHUB_PATH -Value $d
+            Write-Host "unzip provided by $d"
+            exit 0
+          }
+        }
+        Write-Host 'no bundled unzip found, installing via Chocolatey'
+        choco install unzip -y --no-progress
+        if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { throw 'unzip is still unavailable' }
