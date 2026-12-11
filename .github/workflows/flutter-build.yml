@@ -2770,9 +2770,18 @@ jobs:
           # root, so renaming it on the runner user needs sudo; the publish
           # step globs res/MoDesk-$VERSION*.zst, so the rename uses the
           # workflow VERSION, not makepkg's internal (Cargo.toml) version.
-          for f in res/rustdesk-*.pkg.tar.zst; do
-            sudo mv "$f" "res/MoDesk-${{ env.VERSION }}-${{ matrix.job.arch }}.pkg.tar.zst"
-          done
+          # MoDesk: 新版 makepkg 会额外产出 rustdesk-debug-*.pkg.tar.zst（分离
+          # 调试包，不含应用本体与 libdrmtap）。原 glob rustdesk-* 会把两个包
+          # 先后 mv 到同一目标名，debug 包按字母序排在后面、覆盖主包。只挑主包：
+          # 主包文件名紧跟前缀的是版本号（数字），debug 包是 "debug"。
+          shopt -s nullglob
+          pkgs=(res/rustdesk-[0-9]*.pkg.tar.zst)
+          if [ "${#pkgs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one non-debug archlinux package, found ${#pkgs[@]}: ${pkgs[*]-none}"
+            ls -l res/*.pkg.tar.zst || true
+            exit 1
+          fi
+          sudo mv "${pkgs[0]}" "res/MoDesk-${{ env.VERSION }}-${{ matrix.job.arch }}.pkg.tar.zst"
 
       # PKGBUILD skips libdrmtap when it finds none, so check the package like the deb and the rpms.
       - name: Check the archlinux package carries libdrmtap
