@@ -28,11 +28,11 @@ on:
       apple:
         type: boolean
         default: true
-      # 精筛：逗号分隔的作业 key；留空按平台粗筛全跑。
+      # 精筛：逗号分隔的作业 key（windows-flutter,windows-sciter,linux,linux-sciter,linux-riscv64,appimage,flatpak,android,android-universal,macos,ios）；留空按平台粗筛全跑。
       only:
         type: string
         default: ''
-      # armv7 sciter（QEMU 模拟）
+      # armv7 sciter（QEMU 模拟）；关闭时 linux-sciter 仅构建 x86_64
       sciter_armv7:
         type: boolean
         default: true

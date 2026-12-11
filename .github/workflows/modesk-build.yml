@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号（四段式，如 1.5.5.2），留空使用默认版本'
+        description: '版本号（四段式，如 1.5.5.2），留空使用默认版本且 tag 沿用分支名'
         required: false
         default: ''
       windows:
@@ -28,15 +28,15 @@ on:
         type: boolean
         default: true
       only:
-        description: '仅构建指定作业（逗号分隔的作业 key）'
+        description: '精筛，留空=全跑。逗号分隔的作业 key：windows-flutter,windows-sciter,linux,linux-sciter,linux-riscv64,appimage,flatpak,android,android-universal,macos,ios'
         required: false
         default: ''
       sciter_armv7:
-        description: '是否构建 armv7 sciter'
+        description: '构建 armv7 sciter（QEMU 模拟）；关闭时 linux-sciter 仅构建 x86_64'
         type: boolean
         default: true
       release:
-        description: '创建或更新 GitHub Release 与 tag'
+        description: '创建或更新 GitHub Release 与 tag；关闭则只上传 artifact'
         type: boolean
         default: true
 
