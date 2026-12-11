@@ -3186,6 +3186,49 @@ jobs:
           RUST_TOOLCHAIN_VERSION=$(cargo --version | awk '{print $2}')
           echo "RUST_TOOLCHAIN_VERSION=$RUST_TOOLCHAIN_VERSION" >> $GITHUB_ENV
 
+      # MoDesk: armv7 目标跑在 ARM64 原生 runner（matrix on: ubuntu-22.04-arm）上，
+      # 容器是 32 位 armv7；azure arm64 内核无 32 位兼容，必须靠 binfmt_misc 的
+      # qemu-arm 模拟（F 标志跨 mount namespace 生效）。run-on-arch-action 内置的
+      # `docker run multiarch/qemu-user-static --reset ... || true` 失败会被静默吞掉
+      # （quiet 重定向 + || true），随后 docker build 直接 exec format error——
+      # 本仓曾 4 次连续命中（southcentralus ARM 池）。此步骤在 action 之前显式注册
+      # 并强校验：tonistiigi/binfmt 优先，apt qemu-user-static 手工 F 注册兜底，
+      # 仍失败则报错并 dump binfmt 状态，绝不再静默。
+      - name: Ensure qemu-arm binfmt (armv7 emulation on arm64 runner)
+        if: matrix.job.arch == 'armv7'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ok() { grep -q '^flags: .*F' /proc/sys/fs/binfmt_misc/qemu-arm 2>/dev/null; }
+          if ok; then
+            echo "qemu-arm (fix-binary) already registered:"
+            head -3 /proc/sys/fs/binfmt_misc/qemu-arm
+            exit 0
+          fi
+          echo "qemu-arm not registered (or not fix-binary); registering..."
+          if ! docker run --privileged --rm tonistiigi/binfmt:master --install arm; then
+            echo "::warning::tonistiigi/binfmt failed (Docker Hub pull?); falling back to apt qemu-user-static + manual F-flag registration"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq qemu-user-static >/dev/null 2>&1 || sudo apt-get install -y qemu-user-static
+            interp=""
+            for p in /usr/bin/qemu-arm-static /usr/libexec/qemu-binfmt/arm /usr/bin/qemu-arm; do
+              if [ -x "$p" ]; then interp="$p"; break; fi
+            done
+            if [ -z "$interp" ]; then echo "::error::no qemu-arm interpreter found after apt install"; exit 1; fi
+            if [ -e /proc/sys/fs/binfmt_misc/qemu-arm ]; then
+              echo -1 | sudo tee /proc/sys/fs/binfmt_misc/qemu-arm >/dev/null || true
+            fi
+            printf ':qemu-arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\xfe\xff\xff\xff:%s:F' "$interp" \
+              | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null
+          fi
+          if ! ok; then
+            echo "::error::qemu-arm binfmt (F flag) registration failed; binfmt_misc state:"
+            ls -la /proc/sys/fs/binfmt_misc/ || true
+            exit 1
+          fi
+          echo "qemu-arm registered:"
+          head -3 /proc/sys/fs/binfmt_misc/qemu-arm
+
       - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8 # no release tag; commit 2026-05-26
         name: Build rustdesk sciter binary for ${{ matrix.job.arch }}
         id: vcpkg
