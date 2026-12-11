@@ -12,8 +12,7 @@ on:
       publish-update-metadata:
         type: boolean
         default: false
-      # MoDesk: 以下可选输入默认全 true，保持与上游完全一致的行为。
-      # 只在需要"只跑某几个平台"时在 dispatch 表单里取消勾选。
+      # 可选输入默认 true，与上游行为一致。
       version:
         type: string
         default: ""
@@ -29,18 +28,15 @@ on:
       apple:
         type: boolean
         default: true
-      # MoDesk: 精筛，逗号分隔的作业 key（如 linux,appimage,flatpak）。
-      # 留空 = 不精筛，按平台粗筛全跑。注意：GitHub 的 job 级 if 看不到 matrix，
-      # 所以架构级只能靠专门的布尔开关（见下）。
+      # 精筛：逗号分隔的作业 key；留空按平台粗筛全跑。
       only:
         type: string
         default: ''
-      # MoDesk: armv7 的 sciter deb（32 位 ARM）走 QEMU 模拟，单次常要 1.5~5 小时。
-      # 关掉可让 linux-sciter 只跑 x86_64 那腿，省下这段耗时。
+      # armv7 sciter（QEMU 模拟）
       sciter_armv7:
         type: boolean
         default: true
-      # MoDesk: 是否创建/更新 GitHub Release 与 tag。false 时只上传 workflow artifact。
+      # 创建/更新 GitHub Release 与 tag
       release:
         type: boolean
         default: true
@@ -53,10 +49,7 @@ on:
 # in this file!
 
 env:
-  # MoDesk: .gitmodules 指向 cnb 私有仓，GitHub runner 上没有凭据，子模块拉取会
-  # 因 "could not read Username for 'https://cnb.cool'" 失败。这里用 git 的
-  # 环境变量配置把该地址重写到公开镜像（DxSoulV/MoDesk-hbb_common），
-  # 不新增 checkout 步骤，也就不增加与上游合并时的冲突面。
+  # cnb 私有仓在 GitHub runner 上无凭据，重写到公开镜像以避免子模块拉取失败。
   GIT_CONFIG_COUNT: "1"
   GIT_CONFIG_KEY_0: "url.https://github.com/DxSoulV/MoDesk-hbb_common.insteadOf"
   GIT_CONFIG_VALUE_0: "https://cnb.cool/loiiev/MoDesk-hbb_common"
@@ -111,8 +104,7 @@ env:
   # sync with VERSION: gen_version() (libs/hbb_common, src/version.rs is
   # generated per build) reads MODESK_VERSION so the binary reports the MoDesk
   # version while Cargo.toml stays the official semver.
-  # MoDesk: VERSION 可由 workflow_dispatch 的 version 输入覆盖，留空则用默认值。
-  # 约定为四段式（官方版本 + 1 位修订号）；MSI 只取前三段。
+  # VERSION 可由 inputs.version 覆盖，留空使用默认值（四段式，MSI 取前三段）。
   VERSION: "${{ inputs.version != '' && inputs.version || '1.5.5.1' }}"
   MODESK_VERSION: "${{ inputs.version != '' && inputs.version || '1.5.5.1' }}"
   NDK_VERSION: "r28c"
@@ -288,10 +280,8 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
-      - name: "MoDesk: make unzip available (Windows images may ship none)"
-        # windows-11-vs2026-arm64 一开始就缺 unzip；2026-12-11 起 windows-2022 也把
-        # unzip 从 Git/系统 PATH 里移除了（Git bash 还在，unzip 不在），setup.sh 解
-        # SDK 包直接失败。实现见 .github/actions/ensure-unzip（已有时秒退）。
+      - name: Ensure unzip available
+        # Windows 镜像不保证自带 unzip；flutter-action 解压 SDK 依赖它。
         uses: ./.github/actions/ensure-unzip
 
       - name: Install flutter
@@ -594,7 +584,7 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true' && env.PUBLISH_UPDATE_METADATA == 'true'
         shell: powershell
         run: |
-          # MoDesk: Flutter Windows 的 BINARY_NAME 是 modesk，产物里没有 rustdesk.exe。
+          # Flutter Windows 的 BINARY_NAME 为 modesk，产物不含 rustdesk.exe。
           $reportedVersion = (& ".\rustdesk\modesk.exe" --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) {
             throw "modesk --version exited with $LASTEXITCODE"
@@ -665,11 +655,10 @@ jobs:
         # is x64 / ARM64; the produced Package.msi is globbed since its bin/<platform>/ dir varies.
         if: env.UPLOAD_ARTIFACT == 'true'
         run: |
-          # MoDesk: env vars become MSBuild properties (names are case-insensitive), so the
-          # workflow-level VERSION would be nuget/msbuild's $(Version), and a non-3-field
-          # version (1.5.3.testN, 1.5.3.<timestamp>, ...) is NOT a valid NuGet version, which
-          # breaks nuget restore's WriteRestoreGraphTask. The ${{ env.VERSION }} substitutions
-          # below are parse-time literals, so clearing the env var for the toolchain is safe.
+          # env vars become MSBuild properties, so the workflow VERSION would be read as the
+          # NuGet version, which rejects non-3-field versions during restore. The
+          # ${{ env.VERSION }} substitutions below are parse-time literals, so unsetting it
+          # for the toolchain is safe.
           Remove-Item Env:VERSION -ErrorAction SilentlyContinue
           # The MSI ProductVersion keeps the official 3-field form: preprocess.py appends its
           # minute-based revision to a 3-field version, exactly like the official releases.
@@ -866,9 +855,8 @@ jobs:
         with:
           name: ${{ matrix.job.target }}
 
-      - name: "MoDesk: make unzip available (Windows images may ship none)"
-        # 下面的 Build 脚本要 `unzip usbmmidd_v2.zip`；windows-2022 新镜像里没有 unzip，
-        # 会在编译 17 分钟之后才挂在这一行（exit 127）。实现见 .github/actions/ensure-unzip。
+      - name: Ensure unzip available
+        # Build 脚本需要 unzip；Windows 镜像可能未提供。
         uses: ./.github/actions/ensure-unzip
 
       - name: Build rustdesk
@@ -2648,10 +2636,8 @@ jobs:
               flutter test --no-pub --timeout 60s || exit 1
               popd
             fi
-            # MoDesk: name the asset from the workflow VERSION. The deb is BUILT in
-            # Cargo.toml's version (official upgrade chain), so the original filename
-            # carries 1.5.3 鈥?downstream jobs (appimage/flatpak) and the artifact upload
-            # below reference the workflow VERSION, so the rename must use it too.
+            # Deb 由 Cargo.toml 版本构建，下游（appimage/flatpak）与 artifact 上传使用
+            # workflow VERSION，因此改名与上传都用 VERSION。
             for name in rustdesk*??.deb; do
               mv "$name" "MoDesk-${{ env.VERSION }}-${{ matrix.job.arch }}.deb"
             done
@@ -2711,9 +2697,8 @@ jobs:
           # Resolve by glob, not from env.VERSION: build.py names the deb from Cargo.toml, so a
           # hardcoded name fails with a bare exit 1 the first time those two drift.
           shopt -s nullglob
-          # MoDesk: 上游此处 glob 是 rustdesk-*-<arch>.deb，但本仓在上一步已把 deb
-          # 改名为 MoDesk-<VERSION>-<arch>.deb（品牌化），所以这里按 arch 后缀匹配，
-          # 不绑定前缀，改名前后两种命名都能命中。
+          # 上游按 rustdesk-*-<arch>.deb 匹配；本仓上一步已把 deb 改名为
+          # MoDesk-<VERSION>-<arch>.deb，这里按 arch 后缀匹配，改名前后均能命中。
           debs=(*-${{ matrix.job.arch }}.deb)
           if [ "${#debs[@]}" -ne 1 ]; then
             echo "::error::expected one *-${{ matrix.job.arch }}.deb, found ${#debs[@]}: ${debs[*]-none}"
@@ -2781,10 +2766,9 @@ jobs:
           # root, so renaming it on the runner user needs sudo; the publish
           # step globs res/MoDesk-$VERSION*.zst, so the rename uses the
           # workflow VERSION, not makepkg's internal (Cargo.toml) version.
-          # MoDesk: 新版 makepkg 会额外产出 rustdesk-debug-*.pkg.tar.zst（分离
-          # 调试包，不含应用本体与 libdrmtap）。原 glob rustdesk-* 会把两个包
-          # 先后 mv 到同一目标名，debug 包按字母序排在后面、覆盖主包。只挑主包：
-          # 主包文件名紧跟前缀的是版本号（数字），debug 包是 "debug"。
+          # 新版 makepkg 会额外产出 rustdesk-debug-*.pkg.tar.zst（分离调试包，不含
+          # 应用本体与 libdrmtap）。按字母序 debug 包排在主包之后，用 rustdesk-*
+          # 会把两个包先后 mv 到同一目标名、debug 覆盖主包。只取主包（版本号紧跟前缀）。
           shopt -s nullglob
           pkgs=(res/rustdesk-[0-9]*.pkg.tar.zst)
           if [ "${#pkgs[@]}" -ne 1 ]; then
@@ -2800,10 +2784,9 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          # MoDesk: 上一步已把 makepkg 的主包改名为 MoDesk-<VERSION>-<arch>.pkg.tar.zst，
-          # makepkg 用的是 Cargo.toml 的 1.5.5、workflow 是 1.5.5.2，所以不绑定版本号。
-          # 只校验改名后的主包：res/ 里还留有 makepkg 新产的 rustdesk-debug-*.pkg.tar.zst
-          # （分离调试包，本来就不含应用本体与 libdrmtap），收它会让校验必然失败。
+          # 上一步已把主包改名为 MoDesk-<VERSION>-<arch>.pkg.tar.zst；makepkg 的版本
+          # 是 Cargo.toml 的 1.5.5，workflow 是 1.5.5.2，故不绑定版本号。res/ 里仍有
+          # rustdesk-debug-*.pkg.tar.zst（不含应用本体与 libdrmtap），不能纳入校验。
           pkgs=(res/MoDesk-*.zst)
           if [ "${#pkgs[@]}" -ne 1 ]; then
             echo "::error::expected exactly one renamed archlinux package, found ${#pkgs[@]}: ${pkgs[*]-none}"
@@ -3178,7 +3161,7 @@ jobs:
           grep -A 2 -B 2 '"baseline"' vcpkg.json
 
       - name: Set Swap Space
-        if: ${{ (matrix.job.arch == 'armv7') && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
+        if: ${{ matrix.job.arch == 'armv7' && inputs.sciter_armv7 }}
         uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
         with:
           swap-size-gb: 12
@@ -3203,16 +3186,11 @@ jobs:
           RUST_TOOLCHAIN_VERSION=$(cargo --version | awk '{print $2}')
           echo "RUST_TOOLCHAIN_VERSION=$RUST_TOOLCHAIN_VERSION" >> $GITHUB_ENV
 
-      # MoDesk: armv7 目标跑在 ARM64 原生 runner（matrix on: ubuntu-22.04-arm）上，
-      # 容器是 32 位 armv7；azure arm64 内核无 32 位兼容，必须靠 binfmt_misc 的
-      # qemu-arm 模拟（F 标志跨 mount namespace 生效）。run-on-arch-action 内置的
-      # `docker run multiarch/qemu-user-static --reset ... || true` 失败会被静默吞掉
-      # （quiet 重定向 + || true），随后 docker build 直接 exec format error——
-      # 本仓曾 4 次连续命中（southcentralus ARM 池）。此步骤在 action 之前显式注册
-      # 并强校验：tonistiigi/binfmt 优先，apt qemu-user-static 手工 F 注册兜底，
-      # 仍失败则报错并 dump binfmt 状态，绝不再静默。
+      # armv7 容器运行在 arm64 runner 上，需 binfmt_misc + qemu-arm（F 标志）模拟。
+      # run-on-arch-action 内置的注册可能被静默吞掉并导致 exec format error；
+      # 这里在 action 前显式注册并强校验，失败即报错并输出 binfmt 状态。
       - name: Ensure qemu-arm binfmt (armv7 emulation on arm64 runner)
-        if: ${{ (matrix.job.arch == 'armv7') && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
+        if: ${{ matrix.job.arch == 'armv7' && inputs.sciter_armv7 }}
         shell: bash
         run: |
           set -euo pipefail

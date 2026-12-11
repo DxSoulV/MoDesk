@@ -1,28 +1,14 @@
 name: MoDesk Client Build
 
-# MoDesk 客户端构建工作流
-# 触发方式：**仅** workflow_dispatch —— 在 GitHub Actions 页面手动点 Run
-# 不设 push / tag / schedule 触发：CI 一律手动，避免误构建与 Actions 时长消耗
-#
-# 选择粒度：
-#   1) 四个平台布尔是粗筛（windows / linux / android / apple）
-#   2) only 是精筛，逗号分隔的**作业 key**：linux,appimage,flatpak,android …
-#      留空 = 不精筛，按平台粗筛全跑（与上游默认行为一致）
-#      注意：GitHub 的 job 级 if 里拿不到 matrix 上下文，所以做不到「job:arch」
-#      这种架构级筛选；armv7 sciter 那条腿用单独的 sciter_armv7 开关控制。
-#   3) release 控制是否创建/更新 GitHub Release 与 tag；false 时只留 workflow artifact
-#
-# tag 规则：版本号非空 → v<版本号>（已存在则更新该 Release 并覆盖同名产物，
-#           不存在则新建 tag + Release）；留空 → 沿用分支名。
-#
-# check-inputs 先跑（约 10 秒）：版本号格式、only 白名单、依赖完整性任一不过
-# 就立刻失败，一个构建作业都不会启动，避免填错表单浪费算力。
+# MoDesk 客户端构建工作流，仅支持 workflow_dispatch 手动触发。
+# 平台布尔为粗筛；only 为精筛（逗号分隔的作业 key）；release 控制是否创建/更新 Release 与 tag。
+# check-inputs 先校验版本号与 only，通过后才启动构建作业。
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号，四段式如 1.5.5.2；留空用默认 1.5.5.1，tag 沿用分支名'
+        description: '版本号（四段式，如 1.5.5.2），留空使用默认版本'
         required: false
         default: ''
       windows:
@@ -42,15 +28,15 @@ on:
         type: boolean
         default: true
       only:
-        description: '精筛，留空=全跑。逗号分隔的作业 key：linux,appimage,flatpak,android'
+        description: '仅构建指定作业（逗号分隔的作业 key）'
         required: false
         default: ''
       sciter_armv7:
-        description: 'armv7 sciter deb（QEMU 常要 1.5~5 小时）；关掉只跑 x86_64 那腿'
+        description: '是否构建 armv7 sciter'
         type: boolean
         default: true
       release:
-        description: '创建/更新 GitHub Release 与 tag（关掉则只上传 artifact）'
+        description: '创建或更新 GitHub Release 与 tag'
         type: boolean
         default: true
 
@@ -81,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 作业 key 白名单（job 级 if 看不到 matrix，不支持 job:arch 语法）
+          # 作业 key 白名单
           is_key() {
             case "$1" in
               windows-flutter|windows-sciter|linux|linux-riscv64|linux-sciter|appimage|flatpak|android|android-universal|macos|ios|publish-unsigned|publish-metadata) return 0 ;;
@@ -97,14 +83,14 @@ jobs:
             TAG="v$VERSION"
           else
             TAG="$REF_NAME"
-            echo "::notice::版本号留空，构建用默认 1.5.5.1，tag 沿用分支名 $TAG"
+            echo "::notice::版本号留空，使用默认版本，tag 沿用分支名 $TAG"
           fi
 
           declare -a KEYS=()
           declare -a BARE=()
           declare -a CLEAN=()
           if [ -n "$ONLY" ]; then
-            # read -ra 会吃掉末尾空字段，所以先单独查多余逗号
+            # read -ra 会丢弃末尾空字段，先单独检查多余逗号
             if grep -Eq '(^,|,$|,,)' <<<"$ONLY"; then
               echo "::error::only 里有多余的逗号：'$ONLY'"
               exit 1
@@ -117,7 +103,7 @@ jobs:
                 exit 1
               fi
               case "$t" in
-                *:*) echo "::error:: '$t' 用了 job:arch 语法，但 GitHub 的 job 级 if 看不到 matrix，做不到架构级筛选。请只写作 key（如 linux），armv7 sciter 用 sciter_armv7 开关控制"; exit 1 ;;
+                *:*) echo "::error:: '$t' 含 ':'，only 只接受作业 key（如 linux）；armv7 sciter 由 sciter_armv7 开关控制"; exit 1 ;;
               esac
               key="$t"
               if ! is_key "$key"; then
@@ -132,23 +118,23 @@ jobs:
             has_bare() { for b in "${BARE[@]-}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
             has_key()  { for b in "${KEYS[@]-}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
 
-            # 下游作业必须连同上游一起选，否则 needs 被跳过、白跑一趟
+            # 下游作业需连同上游一起选择，否则 needs 被跳过
             if has_key appimage || has_key flatpak; then
               if ! has_bare linux; then
-                echo "::error::选了 appimage/flatpak 就必须同时选 'linux'（整作业），否则它们的 needs 会被跳过"
+                echo "::error::appimage/flatpak 依赖 linux 作业，需同时选择 linux"
                 exit 1
               fi
             fi
             if has_key flatpak && ! has_bare linux-sciter; then
-              echo "::warning::flatpak 依赖 linux-sciter 作业；若 sciter_armv7=false，flatpak 可能被连带跳过"
+              echo "::warning::flatpak 依赖 linux-sciter 作业，sciter_armv7=false 时可能被连带跳过"
             fi
             if has_key android-universal && ! has_bare android; then
-                echo "::error::选了 android-universal 就必须同时选 'android'（整作业）"
+              echo "::error::android-universal 依赖 android 作业，需同时选择 android"
               exit 1
             fi
           fi
 
-          # 去掉空格后重新拼接，避免 ' linux ' 这类输入在 contains 匹配时静默失配
+          # 去除空格后重新拼接，避免 contains 匹配失配
           ONLY_CLEAN="$(IFS=,; echo "${CLEAN[*]-}")"
           {
             echo "only_clean=$ONLY_CLEAN"
@@ -158,17 +144,16 @@ jobs:
           {
             echo "### 本次构建计划"
             echo ""
-            echo "- 版本号：\`${VERSION:-（默认 1.5.5.1）}\`"
+            echo "- 版本号：\`${VERSION:-（默认）}\`"
             echo "- Release tag：\`$TAG\`（release=$RELEASE）"
             echo "- 平台粗筛：windows=$WINDOWS linux=$LINUX android=$ANDROID apple=$APPLE"
-            echo "- sciter_armv7：$SCITER_ARMV7（false 时 linux-sciter 只跑 x86_64 那腿）"
+            echo "- sciter_armv7：$SCITER_ARMV7"
             if [ -n "$ONLY_CLEAN" ]; then
               echo "- 精筛 only：\`$ONLY_CLEAN\`"
             else
               echo "- 精筛 only：（空，按平台粗筛全跑）"
             fi
             echo ""
-            echo "基础设施作业（bridge / sbom / topmostwindow / validate-keys）恒跑。"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "version=${VERSION:-<default>} tag=$TAG release=$RELEASE"
@@ -181,8 +166,7 @@ jobs:
     secrets: inherit
     with:
       upload-artifact: true
-      # tag 跟版本号走：填了 1.5.5.2 就用 v1.5.5.2；已存在则更新该 Release、
-      # 覆盖同名产物；不存在则新建。留空则沿用分支名（老行为）。
+      # tag 由版本号决定（v<版本号>），已存在则更新该 Release；留空沿用分支名。
       upload-tag: ${{ needs.check-inputs.outputs.tag }}
       # 非官方 rustdesk/rustdesk 仓库不发布更新元数据
       publish-update-metadata: false

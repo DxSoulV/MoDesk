@@ -1,8 +1,7 @@
 name: Flutter Nightly Build
 
 on:
-  # MoDesk: upstream ran a nightly schedule build; disabled — builds are
-  # manual (this workflow / modesk-build.yml) or v* tag triggered only.
+  # 上游为 nightly 定时构建，本仓改为仅手动触发。
   workflow_dispatch:
 
 jobs:

@@ -11,8 +11,7 @@ name: Update webpki-roots
 # branch, to run CI on it.
 
 on:
-  # MoDesk: weekly schedule disabled — manual runs only (builds and
-  # maintenance actions must be deliberate, not automatic).
+  # 本仓不启用定时触发，仅手动运行。
   workflow_dispatch:
 
 # A manual dispatch overlapping the weekly run would race it force-pushing
