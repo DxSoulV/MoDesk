@@ -2789,12 +2789,14 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          # MoDesk: 上一步已把 makepkg 产物改名为 MoDesk-<VERSION>-<arch>.pkg.tar.zst，
-          # 且 makepkg 用的是 Cargo.toml 的 1.5.5，与 workflow 的 1.5.5.1 不同，
-          # 所以这里两种前缀都收，不绑定版本号。
-          pkgs=(res/MoDesk-*.zst res/rustdesk-*.zst)
-          if [ "${#pkgs[@]}" -eq 0 ]; then
-            echo "::error::no archlinux package was built"
+          # MoDesk: 上一步已把 makepkg 的主包改名为 MoDesk-<VERSION>-<arch>.pkg.tar.zst，
+          # makepkg 用的是 Cargo.toml 的 1.5.5、workflow 是 1.5.5.2，所以不绑定版本号。
+          # 只校验改名后的主包：res/ 里还留有 makepkg 新产的 rustdesk-debug-*.pkg.tar.zst
+          # （分离调试包，本来就不含应用本体与 libdrmtap），收它会让校验必然失败。
+          pkgs=(res/MoDesk-*.zst)
+          if [ "${#pkgs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one renamed archlinux package, found ${#pkgs[@]}: ${pkgs[*]-none}"
+            ls -l res/*.pkg.tar.zst || true
             exit 1
           fi
           for pkg in "${pkgs[@]}"; do
