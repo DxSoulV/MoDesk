@@ -29,11 +29,17 @@ on:
       apple:
         type: boolean
         default: true
-      # MoDesk: 精筛。留空=不按精筛；逗号分隔，`job` 表示该作业全部架构，
-      # `job:arch` 表示只跑那一腿。例：linux,linux-sciter:x86_64,android:armv7
+      # MoDesk: 精筛，逗号分隔的作业 key（如 linux,appimage,flatpak）。
+      # 留空 = 不精筛，按平台粗筛全跑。注意：GitHub 的 job 级 if 看不到 matrix，
+      # 所以架构级只能靠专门的布尔开关（见下）。
       only:
         type: string
         default: ''
+      # MoDesk: armv7 的 sciter deb（32 位 ARM）走 QEMU 模拟，单次常要 1.5~5 小时。
+      # 关掉可让 linux-sciter 只跑 x86_64 那腿，省下这段耗时。
+      sciter_armv7:
+        type: boolean
+        default: true
       # MoDesk: 是否创建/更新 GitHub Release 与 tag。false 时只上传 workflow artifact。
       release:
         type: boolean
@@ -225,7 +231,7 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
-    if: ${{ (inputs.windows) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',windows-flutter,') || contains(format(',{0},', inputs.only), format(',windows-flutter:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.windows) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',windows-flutter,')) }}
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -777,7 +783,7 @@ jobs:
 
   # The fallback for the flutter version, we use Sciter for 32bit Windows.
   build-for-windows-sciter:
-    if: ${{ (inputs.windows) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',windows-sciter,') || contains(format(',{0},', inputs.only), format(',windows-sciter:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.windows) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',windows-sciter,')) }}
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.os }}
@@ -1004,7 +1010,7 @@ jobs:
             ./SignOutput/MoDesk-*.exe
 
   build-rustdesk-ios:
-    if: ${{ (inputs.upload-artifact && inputs.apple) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',ios,') || contains(format(',{0},', inputs.only), format(',ios:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.upload-artifact && inputs.apple) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',ios,')) }}
     name: build rustdesk ios ipa
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -1127,7 +1133,7 @@ jobs:
 
 
   build-for-macOS:
-    if: ${{ (inputs.apple) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',macos,') || contains(format(',{0},', inputs.only), format(',macos:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.apple) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',macos,')) }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -1698,7 +1704,7 @@ jobs:
           files: MoDesk-${{ env.VERSION }}-unsigned.tar.gz
 
   build-rustdesk-android:
-    if: ${{ (inputs.android) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',android,') || contains(format(',{0},', inputs.only), format(',android:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.android) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',android,')) }}
     needs: [generate-bridge]
     name: build rustdesk android apk ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
@@ -2285,7 +2291,7 @@ jobs:
             signed-apk/MoDesk-${{ env.VERSION }}-universal${{ env.suffix }}.apk
 
   build-rustdesk-linux:
-    if: ${{ (inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',linux,') || contains(format(',{0},', inputs.only), format(',linux:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',linux,')) }}
     needs: [generate-bridge]
     name: build rustdesk linux ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.on }}
@@ -3126,7 +3132,7 @@ jobs:
           path: ${{ env.DEB }}
 
   build-rustdesk-linux-sciter:
-    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',linux-sciter,') || contains(format(',{0},', inputs.only), format(',linux-sciter:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',linux-sciter,')) }}
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.on }}
     name: build-rustdesk-linux-sciter ${{ matrix.job.target }}
@@ -3157,7 +3163,7 @@ jobs:
             }
     steps:
       - name: Export GitHub Actions cache environment variables
-        if: ${{ !inputs.upload-artifact }}
+        if: ${{ (!inputs.upload-artifact) && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
         with:
           script: |
@@ -3165,13 +3171,14 @@ jobs:
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
 
       - name: Checkout source code
+        if: ${{ (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
           submodules: recursive
 
       - name: Modify vcpkg.json for armv7
-        if: matrix.job.vcpkg-triplet == 'arm-linux'
+        if: ${{ (matrix.job.vcpkg-triplet == 'arm-linux') && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         run: |
           # Replace the baseline in vcpkg.json with ARMV7_VCPKG_COMMIT_ID for armv7 builds
           sed -i 's/"baseline": ".*"/"baseline": "${{ env.ARMV7_VCPKG_COMMIT_ID }}"/' vcpkg.json
@@ -3179,17 +3186,19 @@ jobs:
           grep -A 2 -B 2 '"baseline"' vcpkg.json
 
       - name: Set Swap Space
-        if: matrix.job.arch == 'armv7'
+        if: ${{ (matrix.job.arch == 'armv7') && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
         with:
           swap-size-gb: 12
 
       - name: Free Space
+        if: ${{ (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         run: |
           df -h
           free -m
 
       - name: Install Rust toolchain
+        if: ${{ (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.SCITER_RUST_VERSION }}
@@ -3197,6 +3206,7 @@ jobs:
           components: "rustfmt"
 
       - name: Save Rust toolchain version
+        if: ${{ (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         run: |
           RUST_TOOLCHAIN_VERSION=$(cargo --version | awk '{print $2}')
           echo "RUST_TOOLCHAIN_VERSION=$RUST_TOOLCHAIN_VERSION" >> $GITHUB_ENV
@@ -3210,7 +3220,7 @@ jobs:
       # 并强校验：tonistiigi/binfmt 优先，apt qemu-user-static 手工 F 注册兜底，
       # 仍失败则报错并 dump binfmt 状态，绝不再静默。
       - name: Ensure qemu-arm binfmt (armv7 emulation on arm64 runner)
-        if: matrix.job.arch == 'armv7'
+        if: ${{ (matrix.job.arch == 'armv7') && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         shell: bash
         run: |
           set -euo pipefail
@@ -3245,6 +3255,7 @@ jobs:
           head -3 /proc/sys/fs/binfmt_misc/qemu-arm
 
       - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8 # no release tag; commit 2026-05-26
+        if: ${{ (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         name: Build rustdesk sciter binary for ${{ matrix.job.arch }}
         id: vcpkg
         with:
@@ -3412,6 +3423,7 @@ jobs:
             ./build.py --package ./Release
 
       - name: Rename rustdesk
+        if: ${{ (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         shell: bash
         run: |
           # use cp to duplicate deb files to fit other packages; the publish/upload
@@ -3422,7 +3434,7 @@ jobs:
           done
 
       - name: Publish debian package
-        if: env.UPLOAD_ARTIFACT == 'true' && inputs.release
+        if: ${{ (env.UPLOAD_ARTIFACT == 'true' && inputs.release) && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
@@ -3432,7 +3444,7 @@ jobs:
 
       - name: Upload deb
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: ${{ (env.UPLOAD_ARTIFACT == 'true') && (matrix.job.arch != 'armv7' || inputs.sciter_armv7) }}
         with:
           name: MoDesk-${{ env.VERSION }}-${{ matrix.job.arch }}-sciter.deb
           path: MoDesk-${{ env.VERSION }}-${{ matrix.job.arch }}-sciter.deb
@@ -3441,7 +3453,7 @@ jobs:
     name: Build appimage ${{ matrix.job.target }}
     needs: [build-rustdesk-linux]
     runs-on: ubuntu-22.04
-    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',appimage,') || contains(format(',{0},', inputs.only), format(',appimage:{0},', matrix.job.arch))) }}
+    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',appimage,')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -3506,7 +3518,7 @@ jobs:
       - build-rustdesk-linux
       - build-rustdesk-linux-sciter
     runs-on: ${{ matrix.job.on }}
-    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',flatpak,') || contains(format(',{0},', inputs.only), format(',flatpak:{0}{1},', matrix.job.arch, matrix.job.suffix))) }}
+    if: ${{ (inputs.upload-artifact && inputs.linux) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',flatpak,')) }}
     strategy:
       fail-fast: false
       matrix:

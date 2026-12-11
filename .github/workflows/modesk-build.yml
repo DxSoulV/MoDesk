@@ -6,9 +6,10 @@ name: MoDesk Client Build
 #
 # 选择粒度：
 #   1) 四个平台布尔是粗筛（windows / linux / android / apple）
-#   2) only 是精筛，逗号分隔：`job` = 该作业全部架构，`job:arch` = 只跑那一腿
-#      例：linux,linux-sciter:x86_64,appimage,flatpak,android:armv7
+#   2) only 是精筛，逗号分隔的**作业 key**：linux,appimage,flatpak,android …
 #      留空 = 不精筛，按平台粗筛全跑（与上游默认行为一致）
+#      注意：GitHub 的 job 级 if 里拿不到 matrix 上下文，所以做不到「job:arch」
+#      这种架构级筛选；armv7 sciter 那条腿用单独的 sciter_armv7 开关控制。
 #   3) release 控制是否创建/更新 GitHub Release 与 tag；false 时只留 workflow artifact
 #
 # tag 规则：版本号非空 → v<版本号>（已存在则更新该 Release 并覆盖同名产物，
@@ -41,9 +42,13 @@ on:
         type: boolean
         default: true
       only:
-        description: '精筛，留空=全跑。逗号分隔：linux,linux-sciter:x86_64,android:armv7'
+        description: '精筛，留空=全跑。逗号分隔的作业 key：linux,appimage,flatpak,android'
         required: false
         default: ''
+      sciter_armv7:
+        description: 'armv7 sciter deb（QEMU 常要 1.5~5 小时）；关掉只跑 x86_64 那腿'
+        type: boolean
+        default: true
       release:
         description: '创建/更新 GitHub Release 与 tag（关掉则只上传 artifact）'
         type: boolean
@@ -66,6 +71,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           ONLY: ${{ inputs.only }}
+          SCITER_ARMV7: ${{ inputs.sciter_armv7 }}
           WINDOWS: ${{ inputs.windows }}
           LINUX: ${{ inputs.linux }}
           ANDROID: ${{ inputs.android }}
@@ -75,22 +81,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 作业 key -> 允许的架构（空 = 该作业不分架构）
-          allowed_arches() {
+          # 作业 key 白名单（job 级 if 看不到 matrix，不支持 job:arch 语法）
+          is_key() {
             case "$1" in
-              windows-flutter)   echo "x86_64 aarch64" ;;
-              windows-sciter)    echo "x86" ;;
-              linux)             echo "x86_64 aarch64" ;;
-              linux-riscv64)     echo "" ;;
-              linux-sciter)      echo "x86_64 armv7" ;;
-              appimage)          echo "x86_64 aarch64" ;;
-              flatpak)           echo "x86_64 x86_64-sciter aarch64" ;;
-              android)           echo "aarch64 armv7 x86_64" ;;
-              android-universal) echo "" ;;
-              macos)             echo "x86_64 aarch64" ;;
-              ios)               echo "aarch64" ;;
-              publish-unsigned)  echo "" ;;
-              publish-metadata)  echo "" ;;
+              windows-flutter|windows-sciter|linux|linux-riscv64|linux-sciter|appimage|flatpak|android|android-universal|macos|ios|publish-unsigned|publish-metadata) return 0 ;;
               *) return 1 ;;
             esac
           }
@@ -122,27 +116,15 @@ jobs:
                 echo "::error::only 里有空 token（多余的逗号？）：'$ONLY'"
                 exit 1
               fi
-              key="${t%%:*}"
-              arch=""
-              case "$t" in *:*) arch="${t#*:}" ;; esac
-              if ! arches="$(allowed_arches "$key")"; then
+              case "$t" in
+                *:*) echo "::error:: '$t' 用了 job:arch 语法，但 GitHub 的 job 级 if 看不到 matrix，做不到架构级筛选。请只写作 key（如 linux），armv7 sciter 用 sciter_armv7 开关控制"; exit 1 ;;
+              esac
+              key="$t"
+              if ! is_key "$key"; then
                 echo "::error::未知作业 key '$key'。可选：windows-flutter windows-sciter linux linux-riscv64 linux-sciter appimage flatpak android android-universal macos ios publish-unsigned publish-metadata"
                 exit 1
               fi
-              if [ -n "$arch" ]; then
-                if [ -z "$arches" ]; then
-                  echo "::error::作业 '$key' 不分架构，不能写成 $t"
-                  exit 1
-                fi
-                ok=0
-                for a in $arches; do [ "$a" = "$arch" ] && ok=1; done
-                if [ "$ok" -ne 1 ]; then
-                  echo "::error::作业 '$key' 不支持架构 '$arch'（可选：$arches）"
-                  exit 1
-                fi
-              else
-                BARE+=("$key")
-              fi
+              BARE+=("$key")
               KEYS+=("$key")
               CLEAN+=("$t")
             done
@@ -153,15 +135,15 @@ jobs:
             # 下游作业必须连同上游一起选，否则 needs 被跳过、白跑一趟
             if has_key appimage || has_key flatpak; then
               if ! has_bare linux; then
-                echo "::error::选了 appimage/flatpak 就必须同时选 'linux'（不带 :arch，两个架构都要），否则它们的 needs 会被跳过"
+                echo "::error::选了 appimage/flatpak 就必须同时选 'linux'（整作业），否则它们的 needs 会被跳过"
                 exit 1
               fi
             fi
             if has_key flatpak && ! has_bare linux-sciter; then
-              echo "::warning::flatpak 依赖 linux-sciter 作业。只选部分架构时 flatpak 可能被连带跳过；要确保它跑，请把 'linux-sciter' 整个选上（含 armv7，约 2 小时）"
+              echo "::warning::flatpak 依赖 linux-sciter 作业；若 sciter_armv7=false，flatpak 可能被连带跳过"
             fi
             if has_key android-universal && ! has_bare android; then
-              echo "::error::选了 android-universal 就必须同时选 'android'（不带 :arch）"
+                echo "::error::选了 android-universal 就必须同时选 'android'（整作业）"
               exit 1
             fi
           fi
@@ -179,6 +161,7 @@ jobs:
             echo "- 版本号：\`${VERSION:-（默认 1.5.5.1）}\`"
             echo "- Release tag：\`$TAG\`（release=$RELEASE）"
             echo "- 平台粗筛：windows=$WINDOWS linux=$LINUX android=$ANDROID apple=$APPLE"
+            echo "- sciter_armv7：$SCITER_ARMV7（false 时 linux-sciter 只跑 x86_64 那腿）"
             if [ -n "$ONLY_CLEAN" ]; then
               echo "- 精筛 only：\`$ONLY_CLEAN\`"
             else
@@ -210,3 +193,4 @@ jobs:
       apple: ${{ inputs.apple }}
       only: ${{ needs.check-inputs.outputs.only_clean }}
       release: ${{ inputs.release }}
+      sciter_armv7: ${{ inputs.sciter_armv7 }}
