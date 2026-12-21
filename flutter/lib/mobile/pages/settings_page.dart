@@ -833,6 +833,63 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 setState(() {});
               },
             ),
+          // MoDesk mesh tunnel default connection mode (the connect dialog's
+          // "remember" choice): 'encrypt' = always encrypted; empty = ask.
+          if (!disabledSettings && !_hideNetwork)
+            SettingsTile(
+              title: Text(translate('custom_mesh_tunnel_default')),
+              value: Text(
+                bind.mainGetOptionSync(key: kOptionCustomMeshTunnelPrompt) ==
+                        'encrypt'
+                    ? translate('custom_mesh_tunnel_encrypt')
+                    : translate('custom_mesh_tunnel_ask'),
+                style: TextStyle(
+                    fontSize: 12, color: Theme.of(context).disabledColor),
+                overflow: TextOverflow.ellipsis,
+              ),
+              leading: const Icon(Icons.lock_clock),
+              onPressed: isOptionFixed(kOptionCustomMeshTunnelPrompt)
+                  ? null
+                  : (context) {
+                      void apply(String value) async {
+                        await bind.mainSetOption(
+                            key: kOptionCustomMeshTunnelPrompt, value: value);
+                        if (value != 'encrypt' &&
+                            bind.mainGetOptionSync(
+                                    key: kOptionCustomMeshTunnel) ==
+                                'N') {
+                          await bind.mainSetOption(
+                              key: kOptionCustomMeshTunnel, value: 'Y');
+                        }
+                        setState(() {});
+                      }
+
+                      gFFI.dialogManager.show((setState, close, context) {
+                        return CustomAlertDialog(
+                          title: Text(translate('custom_mesh_tunnel_default')),
+                          content: Text(
+                              translate('custom_mesh_tunnel_default_desc')),
+                          actions: [
+                            dialogButton(
+                              'custom_mesh_tunnel_ask',
+                              onPressed: () {
+                                apply('');
+                                close();
+                              },
+                              isOutline: true,
+                            ),
+                            dialogButton(
+                              'custom_mesh_tunnel_encrypt',
+                              onPressed: () {
+                                apply('encrypt');
+                                close();
+                              },
+                            ),
+                          ],
+                        );
+                      });
+                    },
+            ),
           // MoDesk DERP relay map: URL or single inline region JSON (same
           // dialog/option as the desktop network settings).
           if (!disabledSettings && !_hideNetwork)

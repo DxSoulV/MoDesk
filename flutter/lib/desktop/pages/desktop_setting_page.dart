@@ -1975,6 +1975,26 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                         },
                 ),
               ),
+              // MoDesk mesh tunnel default connection mode: the connect
+              // dialog's "remember" writes this preference ('encrypt' = always
+              // encrypted without asking; empty = ask every time). This is
+              // the only place to review or clear a remembered choice.
+              listTile(
+                icon: Icons.lock_clock_outlined,
+                title: 'custom_mesh_tunnel_default',
+                showTooltip: true,
+                tooltipMessage: 'custom_mesh_tunnel_default_desc',
+                trailing: Text(
+                  bind.mainGetOptionSync(key: kOptionCustomMeshTunnelPrompt) ==
+                          'encrypt'
+                      ? translate('custom_mesh_tunnel_encrypt')
+                      : translate('custom_mesh_tunnel_ask'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                onTap: locked || isOptionFixed(kOptionCustomMeshTunnelPrompt)
+                    ? null
+                    : () => showMeshTunnelDefaultDialog(setState),
+              ),
               // MoDesk DERP relay map: a hosted map URL (both peers fetch it)
               // or a single inline region JSON (embedded in the server's
               // tailcat address). Empty restores the tailcat default.
@@ -3327,6 +3347,41 @@ class _ShortcutsConfigureRow extends StatelessWidget {
 //#endregion
 
 //#region dialogs
+
+/// Mesh tunnel default connection mode: mirrors the connect dialog's
+/// "remember" choice ('encrypt' = always encrypted; empty = ask every time).
+/// This dialog is the settings-side exit for a remembered choice.
+void showMeshTunnelDefaultDialog(void Function(void Function()) parentSetState) async {
+  gFFI.dialogManager.show((setState, close, context) {
+    apply(String value) async {
+      await bind.mainSetOption(key: kOptionCustomMeshTunnelPrompt, value: value);
+      // Switching back to "ask" re-enables the master switch too, in case it
+      // was turned off by "Direct + don't ask again" in the connect dialog.
+      if (value != 'encrypt' &&
+          bind.mainGetOptionSync(key: kOptionCustomMeshTunnel) == 'N') {
+        await bind.mainSetOption(key: kOptionCustomMeshTunnel, value: 'Y');
+      }
+      close();
+      parentSetState(() {});
+    }
+
+    return CustomAlertDialog(
+      title: Text(translate('custom_mesh_tunnel_default')),
+      content: Text(translate('custom_mesh_tunnel_default_desc')),
+      actions: [
+        dialogButton(
+          'custom_mesh_tunnel_ask',
+          onPressed: () => apply(''),
+          isOutline: true,
+        ),
+        dialogButton(
+          'custom_mesh_tunnel_encrypt',
+          onPressed: () => apply('encrypt'),
+        ),
+      ],
+    );
+  });
+}
 
 void showDerpMapDialog(void Function(void Function()) parentSetState) async {
   final current = bind.mainGetOptionSync(key: kOptionCustomDerpMap);
