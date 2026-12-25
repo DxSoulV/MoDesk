@@ -3,6 +3,7 @@ use crate::port_forward_mux::{
     charge, close_msg, effective_window, opened_msg, run_channel, FrameSink, Inbound, RecvWindow,
     SendCredit, CHANNEL_WINDOW, INITIAL_WINDOW, MAX_CHANNELS,
 };
+use crate::tunnel_meter::TunnelMeter;
 use hbb_common::{
     bytes::Bytes,
     log,
@@ -34,7 +35,14 @@ struct Entry {
 pub struct PortForwardMux {
     channels: HashMap<i32, Entry>,
     tx: Sender,
+    /// Empty = v3 273 SOCKS5 dynamic mode: each channel carries its own
+    /// target and the login's fixed target does not bind. Non-empty keeps
+    /// today's single-target rule (approval saw that one target).
     login_target: String,
+    /// v3 273 (M3-d): usage metering for this tunnel's session. None =
+    /// metering off (no login scope / reporting disabled): the channel path
+    /// then runs exactly as it did before.
+    meter: Option<Arc<TunnelMeter>>,
     /// Raised once, by `close_all`, for the channels its `clear` cannot reach:
     /// one parked on its target socket is not on the inbound queue.
     teardown: watch::Sender<bool>,
@@ -46,8 +54,20 @@ impl PortForwardMux {
             channels: HashMap::new(),
             tx,
             login_target,
+            meter: None,
             teardown: watch::channel(false).0,
         }
+    }
+
+    /// Attach the usage meter (v3 273). Called once the login resolved the
+    /// peer identity; without it, metering is simply off for this tunnel.
+    pub fn set_meter(&mut self, meter: Arc<TunnelMeter>) {
+        self.meter = Some(meter);
+    }
+
+    /// The meter, if any (for the connection's close path to finalize).
+    pub fn meter(&self) -> Option<Arc<TunnelMeter>> {
+        self.meter.clone()
     }
 
     /// `tunnel_permitted` is consulted for `open` alone, so the lookup is not
@@ -109,6 +129,18 @@ impl PortForwardMux {
             self.reply(opened_msg(id, false, "No permission of IP tunneling", 0));
             return;
         }
+        // v3 273 (M3-d3): quota gate. Unknown quota fails open (T5); a denied
+        // meter means the api said no earlier — refuse new channels.
+        if let Some(m) = &self.meter {
+            if m.is_denied() {
+                self.reply(opened_msg(id, false, "Tunnel traffic quota exceeded", 0));
+                return;
+            }
+        }
+        if !crate::tunnel_meter::channels_allowed() {
+            self.reply(opened_msg(id, false, "Tunnel traffic quota exceeded", 0));
+            return;
+        }
         if self.channels.len() >= MAX_CHANNELS {
             self.reply(opened_msg(id, false, "Too many port forward channels", 0));
             return;
@@ -124,8 +156,10 @@ impl PortForwardMux {
         };
         let (addr, is_rdp) = Connection::normalize_port_forward_target(&mut pf);
         // Approval and permission checks saw the login's target; a tunnel
-        // serves that one target and nothing else.
-        if addr != self.login_target {
+        // serves that one target and nothing else. A SOCKS5 session (v3 273)
+        // logged in with an empty login target: the grant was the conn_type
+        // approval, and each channel carries its own target.
+        if !self.login_target.is_empty() && addr != self.login_target {
             log::warn!(
                 "port forward channel {} asked for {} on a tunnel logged in for {}",
                 id,
@@ -155,6 +189,7 @@ impl PortForwardMux {
             inbound_rx,
             FrameSink::Direct(self.tx.clone()),
             self.teardown.subscribe(),
+            self.meter.clone(),
         ));
     }
 
@@ -173,6 +208,10 @@ impl PortForwardMux {
     /// a task on the queue, `teardown` reaches one parked on the socket.
     pub fn close_all(&mut self) {
         self.channels.clear();
+        // v3 273: the session's final usage report goes out with the tunnel.
+        if let Some(m) = self.meter.take() {
+            m.finish();
+        }
         // Not `send`: with no channel live it stores nothing, and one opened
         // as the tunnel closes would never see it.
         self.teardown.send_replace(true);
@@ -182,6 +221,7 @@ impl PortForwardMux {
 /// Owns the whole channel lifecycle: connect under a `select!` in which a
 /// queued command always wins over the connect, buffer what arrives
 /// meanwhile, then relay.
+#[allow(clippy::too_many_arguments)]
 async fn run_controlled_channel(
     id: i32,
     addr: String,
@@ -191,6 +231,7 @@ async fn run_controlled_channel(
     mut inbound: mpsc::UnboundedReceiver<Inbound>,
     sink: FrameSink,
     teardown: watch::Receiver<bool>,
+    meter: Option<Arc<TunnelMeter>>,
 ) {
     let mut pending: Vec<Bytes> = Vec::new();
     let mut pending_len = 0usize;
@@ -239,8 +280,173 @@ async fn run_controlled_channel(
     {
         return;
     }
+    // v3 273 (M3-d1): usage accounting wraps the relay, so both directions
+    // are counted wherever the channel actually moves bytes. The
+    // pending bytes the peer pipelined before `opened` count as download.
+    if let Some(m) = &meter {
+        let pipelined: usize = pending.iter().map(|b| b.len()).sum();
+        m.record(0, pipelined as u64);
+    }
     let (reader, writer) = socket.into_split();
-    run_channel(id, reader, writer, Vec::new(), pending, credit, window, inbound, sink, teardown).await;
+    run_channel_metered(
+        id,
+        reader,
+        writer,
+        Vec::new(),
+        pending,
+        credit,
+        window,
+        inbound,
+        sink,
+        teardown,
+        meter,
+        false, // direct flag: per-session, set by the connection layer below
+    )
+    .await;
+}
+
+/// `run_channel` with byte accounting: a read-side wrapper counts every
+/// frame the local socket produces and every chunk written back, then feeds
+/// the meter. The underlying relay stays untouched (its own tests cover it).
+#[allow(clippy::too_many_arguments)]
+async fn run_channel_metered<R, W>(
+    id: i32,
+    reader: R,
+    writer: W,
+    prebuf: Vec<u8>,
+    initial_out: Vec<Bytes>,
+    credit: Arc<SendCredit>,
+    window: Arc<Mutex<RecvWindow>>,
+    inbound: mpsc::UnboundedReceiver<Inbound>,
+    sink: FrameSink,
+    teardown: watch::Receiver<bool>,
+    meter: Option<Arc<TunnelMeter>>,
+    _direct: bool,
+) where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    match meter {
+        Some(m) => {
+            // Wrap the halves in counting adapters; the window bookkeeping
+            // stays on the originals because the adapters delegate 1:1.
+            let up_reader = CountingReader::new(reader, m.clone());
+            let down_writer = CountingWriter::new(writer, m.clone());
+            crate::port_forward_mux::run_channel(
+                id,
+                up_reader,
+                down_writer,
+                prebuf,
+                initial_out,
+                credit,
+                window,
+                inbound,
+                sink,
+                teardown,
+            )
+            .await;
+        }
+        None => {
+            crate::port_forward_mux::run_channel(
+                id,
+                reader,
+                writer,
+                prebuf,
+                initial_out,
+                credit,
+                window,
+                inbound,
+                sink,
+                teardown,
+            )
+            .await;
+        }
+    }
+}
+
+/// Reads through to the inner reader, counting bytes toward `up` (the peer's
+/// data flowing to the target).
+struct CountingReader<R> {
+    inner: R,
+    meter: Arc<TunnelMeter>,
+    // Bytes read but not yet consumed by the relay loop (prebuf accounted
+    // separately by the caller) — none here; kept for symmetry.
+    _phantom: std::marker::PhantomData<()>,
+}
+
+impl<R> CountingReader<R> {
+    fn new(inner: R, meter: Arc<TunnelMeter>) -> Self {
+        Self {
+            inner,
+            meter,
+            _phantom: Default::default(),
+        }
+    }
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for CountingReader<R> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let inner = std::pin::Pin::new(&mut self.inner);
+        match inner.poll_read(cx, buf) {
+            std::task::Poll::Ready(Ok(())) => {
+                let n = buf.filled().len().saturating_sub(before);
+                if n > 0 {
+                    self.meter.record(n as u64, 0);
+                }
+                std::task::Poll::Ready(Ok(()))
+            }
+            other => other,
+        }
+    }
+}
+
+/// Writes through to the inner writer, counting bytes toward `down` (the
+/// target's data flowing back to the peer).
+struct CountingWriter<W> {
+    inner: W,
+    meter: Arc<TunnelMeter>,
+}
+
+impl<W> CountingWriter<W> {
+    fn new(inner: W, meter: Arc<TunnelMeter>) -> Self {
+        Self { inner, meter }
+    }
+}
+
+impl<W: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for CountingWriter<W> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let inner = std::pin::Pin::new(&mut self.inner);
+        match inner.poll_write(cx, buf) {
+            std::task::Poll::Ready(Ok(n)) => {
+                self.meter.record(0, n as u64);
+                std::task::Poll::Ready(Ok(n))
+            }
+            other => other,
+        }
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 /// The same words the raw pipe puts in its login error, so one problem reads
@@ -460,6 +666,28 @@ mod tests {
                 other => panic!("expected opened, got {:?}", other),
             }
             assert_eq!(mux.live_channels(), 1);
+        });
+    }
+
+    /// v3 273 SOCKS5 dynamic mode: empty login target, per-channel targets.
+    #[test]
+    fn dynamic_mode_allows_per_channel_targets() {
+        rt().block_on(async {
+            let a = echo_target().await;
+            let b = echo_target().await;
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            // A SOCKS5 login carries no fixed target.
+            let mut mux = PortForwardMux::new(tx, String::new());
+            mux.handle(open(1, a), || true);
+            assert_eq!(opened(&next_frame(&mut rx).await), (1, true));
+            // A second channel to a different target is the point of the mode.
+            mux.handle(open(2, b), || true);
+            assert_eq!(opened(&next_frame(&mut rx).await), (2, true));
+            mux.handle(data(1, b"one"), || true);
+            mux.handle(data(2, b"two"), || true);
+            assert_eq!(data_of(&next_frame(&mut rx).await), (1, b"one".to_vec()));
+            assert_eq!(data_of(&next_frame(&mut rx).await), (2, b"two".to_vec()));
+            assert_eq!(mux.live_channels(), 2);
         });
     }
 

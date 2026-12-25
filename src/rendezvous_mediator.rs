@@ -723,6 +723,8 @@ impl RendezvousMediator {
             rr.controlled_context.into_option(),
         );
 
+        // v3 273：把控制器经 hbbs 转发携带的 conn_type（官方协议字段）继续传给 hbbr，
+        // 使定制的 hbbr 能区分隧道与桌面中继流量；官方 hbbr 忽略该字段，完全兼容。
         self.create_relay(
             rr.socket_addr.into(),
             rr.relay_server,
@@ -732,11 +734,13 @@ impl RendezvousMediator {
             false,
             Default::default(),
             String::new(),
+            rr.conn_type.enum_value_or(ConnType::DEFAULT_CONN),
             meta,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn create_relay(
         &self,
         socket_addr: Vec<u8>,
@@ -747,6 +751,7 @@ impl RendezvousMediator {
         initiate: bool,
         socket_addr_v6: bytes::Bytes,
         webrtc_sdp_answer: String,
+        conn_type: ConnType,
         meta: ConnectionMeta,
     ) -> ResultType<()> {
         let peer_addr = AddrMangle::decode(&socket_addr);
@@ -806,6 +811,7 @@ impl RendezvousMediator {
             peer_addr,
             secure,
             is_ipv4(&self.addr),
+            conn_type,
             meta,
         )
         .await;
@@ -865,6 +871,8 @@ impl RendezvousMediator {
             true,
             socket_addr_v6,
             String::new(),
+            // FetchLocalAddr 不携带 conn_type；对端（控制器腿）会带，hbbr 以配对消息为准
+            ConnType::DEFAULT_CONN,
             meta,
         )
         .await
@@ -1201,6 +1209,9 @@ impl RendezvousMediator {
                     true,
                     socket_addr_v6.clone(),
                     webrtc_sdp_answer.clone(),
+                    // PunchHole 不携带 conn_type；隧道场景 hbbs 转发的 RequestRelay 会带，
+                    // 由 handle_request_relay 路径覆盖
+                    ConnType::DEFAULT_CONN,
                     meta,
                 )
                 .await;

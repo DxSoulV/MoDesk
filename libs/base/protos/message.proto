@@ -51,6 +51,9 @@ message PortForward {
   string host = 1;
   int32 port = 2;
   bool multiplex = 3;
+  // MoDesk v3 273: SOCKS5 session — every channel carries its own target.
+  // Requires multiplex; old peers ignore the field and keep the fixed target.
+  bool dynamic_target = 4;
 }
 
 message FileTransfer {
@@ -109,6 +112,8 @@ message Features {
   bool privacy_mode = 1;
   bool terminal = 2;
   bool port_forward_mux = 3;
+  // MoDesk v3 273: the controlled side accepts per-channel targets (SOCKS5).
+  bool port_forward_dynamic = 4;
 }
 
 message CodecAbility {
@@ -972,6 +977,11 @@ message PortForwardOpen {
   string host = 2;
   int32 port = 3;
   uint32 window = 4;
+  // MoDesk v3 273: set on a SOCKS5 tunnel login, where each channel carries
+  // its own target in host/port and the login's fixed target does not bind.
+  // Old peers ignore it (proto3 unknown field); the controlled side then
+  // keeps the legacy single-target rule.
+  bool dynamic_target = 5;
 }
 
 message PortForwardOpened {

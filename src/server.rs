@@ -374,6 +374,7 @@ pub async fn create_relay_connection(
     peer_addr: SocketAddr,
     secure: bool,
     ipv4: bool,
+    conn_type: ConnType,
     meta: ConnectionMeta,
 ) {
     if let Err(err) = create_relay_connection_(
@@ -383,6 +384,7 @@ pub async fn create_relay_connection(
         peer_addr,
         secure,
         ipv4,
+        conn_type,
         meta,
     )
     .await
@@ -396,6 +398,7 @@ pub async fn create_relay_connection(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn create_relay_connection_(
     server: ServerPtr,
     relay_server: String,
@@ -403,6 +406,7 @@ async fn create_relay_connection_(
     peer_addr: SocketAddr,
     secure: bool,
     ipv4: bool,
+    conn_type: ConnType,
     meta: ConnectionMeta,
 ) -> ResultType<()> {
     // The proxy's address family does not constrain the relay target.
@@ -415,9 +419,12 @@ async fn create_relay_connection_(
     .await?;
     let mut msg_out = RendezvousMessage::new();
     let licence_key = crate::get_key(true).await;
+    // v3 273：带上 conn_type（官方协议既有字段，主控端 client.rs 已带），
+    // 定制 hbbr 据此区分隧道/桌面中继流量；官方 hbbr 不受影响。
     msg_out.set_request_relay(RequestRelay {
         licence_key,
         uuid,
+        conn_type: conn_type.into(),
         ..Default::default()
     });
     stream.send(&msg_out).await?;

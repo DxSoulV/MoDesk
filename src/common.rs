@@ -2037,6 +2037,23 @@ pub async fn http_request_sync(
     .await
 }
 
+/// Async twin of `http_request_sync` for callers already on a tokio runtime
+/// (v3 273: tunnel meter's quota poll). Same envelope and fallback rules.
+pub async fn http_request(
+    url: &str,
+    method: &str,
+    body: Option<String>,
+    header: &str,
+) -> ResultType<String> {
+    with_tcp_proxy_fallback(
+        url,
+        method,
+        http_request_http(url, method, body.clone(), header),
+        http_request_via_tcp_proxy(url, method, body.as_deref(), header),
+    )
+    .await
+}
+
 /// General HTTP request via TCP proxy. Header is a JSON string (used by http_request_sync).
 /// Returns a JSON string with status_code, headers, body (same format as http_request_sync).
 async fn http_request_via_tcp_proxy(

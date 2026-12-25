@@ -409,7 +409,7 @@ pub async fn run_channel<R, W>(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use tunnel::{Claim, Tunnel};
+pub use tunnel::{Claim, Tunnel, TunnelHandle};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tunnel {

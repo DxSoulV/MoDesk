@@ -395,6 +395,9 @@ pub struct Connection<'a> {
     port_forward_socket: Option<Framed<TcpStream, BytesCodec>>,
     port_forward_mux: Option<super::port_forward_mux::PortForwardMux>,
     port_forward_address: String,
+    // v3 273: SOCKS5 dynamic-target session (login `dynamic_target` set);
+    // channels then carry their own target instead of the login's fixed one.
+    port_forward_dynamic: bool,
     tx_to_cm: mpsc::UnboundedSender<ipc::Data>,
     authorized: bool,
     // The place among the unauthorized connections; given back at authorization.
@@ -650,6 +653,7 @@ impl Connection<'_> {
             port_forward_socket: None,
             port_forward_mux: None,
             port_forward_address: "".to_owned(),
+            port_forward_dynamic: false,
             tx_to_cm,
             authorized: false,
             unauthorized_id: Some(unauthorized),
@@ -1936,10 +1940,35 @@ impl Connection<'_> {
         };
         if pf.multiplex {
             crate::port_forward_mux::cap_packet_size(self.stream);
+            // v3 273: a SOCKS5 session leaves the login target open; each
+            // channel carries its own. The approval dialog saw an explicit
+            // "port forward" grant (conn_type), same as the fixed-target mux.
+            self.port_forward_dynamic = pf.dynamic_target;
             // `inner.tx` is set for the connection's whole life; `None` here is
             // unreachable, and refusing the login is the only honest answer.
             self.port_forward_mux = self.inner.tx.clone().map(|tx| {
-                super::port_forward_mux::PortForwardMux::new(tx, self.port_forward_address.clone())
+                let mut mux = super::port_forward_mux::PortForwardMux::new(
+                    tx,
+                    if pf.dynamic_target {
+                        String::new()
+                    } else {
+                        self.port_forward_address.clone()
+                    },
+                );
+                // v3 273 (M3-d): one meter per tunnel login; the reporter
+                // task batches deltas and polls the quota. Peer identity is
+                // the controller's my_id; direction: reverse tunnels are a
+                // later milestone, everything here reads forward. `tunneled`
+                // (a loopback peer address = mesh bridge) marks P2P.
+                let meter = crate::tunnel_meter::TunnelMeter::start(
+                    Config::get_id(),
+                    self.lr.my_id.clone(),
+                    format!("{}", self.lr.session_id),
+                    1, // forward
+                    !self.tunneled,
+                );
+                mux.set_meter(meter);
+                mux
             });
             return self.port_forward_mux.is_some();
         }
@@ -2167,6 +2196,9 @@ impl Connection<'_> {
         if self.is_port_forward() {
             pi.features = Some(Features {
                 port_forward_mux: self.port_forward_mux.is_some(),
+                // v3 273: SOCKS5 dynamic target support; a mux login without
+                // the flag keeps today's fixed single-target semantics.
+                port_forward_dynamic: self.port_forward_dynamic,
                 ..Default::default()
             })
             .into();
@@ -2983,12 +3015,13 @@ impl Connection<'_> {
                     host,
                     port,
                     multiplex,
+                    dynamic_target,
                     special_fields: _,
                 } = pf;
                 push(b"port_forward");
                 push(host.as_bytes());
                 push(&port.to_le_bytes());
-                push(&[*multiplex as u8]);
+                push(&[*multiplex as u8, *dynamic_target as u8]);
             }
             // Variants this build does not know execute as remote, so they latch as remote.
             None | Some(_) => push(b"remote"),

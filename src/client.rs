@@ -3205,6 +3205,9 @@ pub struct LoginConfigHandler {
     /// one the probe latched to the raw pipe logs in without asking, so an
     /// upgraded peer keeps giving it the raw pipe.
     pub(crate) port_forward_multiplex: bool,
+    /// v3 273: this login's `dynamic_target` (SOCKS5 session). Filled with
+    /// `port_forward` and `port_forward_multiplex` under the same turn lock.
+    pub(crate) port_forward_dynamic: bool,
     /// Set once per window, before its mappings start: every accept's claim
     /// reads it.
     pub(crate) port_forward_mux: bool,
@@ -4251,6 +4254,7 @@ impl LoginConfigHandler {
                 host: self.port_forward.0.clone(),
                 port: self.port_forward.1,
                 multiplex: self.port_forward_multiplex,
+                dynamic_target: self.port_forward_dynamic,
                 ..Default::default()
             }),
             ConnType::TERMINAL => {

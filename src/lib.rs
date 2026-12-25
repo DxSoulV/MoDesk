@@ -54,6 +54,13 @@ mod tailcat;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod port_forward;
 mod port_forward_mux;
+/// v3 273: controller-side SOCKS5 front end of a forward tunnel (all
+/// platforms; the tunnel engine underneath is platform-free, which is the
+/// point of keeping the mux entry non-desktop too).
+pub mod socks5;
+/// v3 273 (M3-d/e): controlled-side tunnel usage reporting, quota cache and
+/// relay rate limit. Reporting is best-effort and fail-open (T5).
+pub mod tunnel_meter;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;

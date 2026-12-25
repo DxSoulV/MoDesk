@@ -208,7 +208,7 @@ async fn connect_and_login(
                     match msg_in.union {
                         Some(message::Union::Hash(hash)) => {
                             challenge = Some(hash.clone());
-                            if !hash_arrived(&interface, password, hash, pending_login.take(), remote_host, remote_port, false, &mut trust, &mut stream).await {
+                            if !hash_arrived(&interface, password, hash, pending_login.take(), remote_host, remote_port, false, false, &mut trust, &mut stream).await {
                                 return Ok(None);
                             }
                         }
@@ -240,7 +240,7 @@ async fn connect_and_login(
             d = ui_receiver.recv() => {
                 match d {
                     Some(Data::Login(login)) => match &challenge {
-                        Some(hash) => login_from_ui(&interface, hash, login, remote_host, remote_port, false, &mut trust, &mut stream).await,
+                        Some(hash) => login_from_ui(&interface, hash, login, remote_host, remote_port, false, false, &mut trust, &mut stream).await,
                         None => pending_login = Some(login),
                     },
                     // The Close is the listener's, which never sees it once the login has
@@ -285,14 +285,19 @@ async fn login_with_hash(
     remote_host: &str,
     remote_port: i32,
     mux: bool,
+    dynamic: bool,
     trust: &mut crate::trusted_devices::client::Session,
     stream: &mut Stream,
 ) -> bool {
     let lc = interface.get_lch();
     let turn = lc.read().unwrap().port_forward_login_turn.clone();
     let _turn = turn.lock().await;
-    lc.write().unwrap().port_forward = (remote_host.to_owned(), remote_port);
-    lc.write().unwrap().port_forward_multiplex = mux;
+    {
+        let mut lc = lc.write().unwrap();
+        lc.port_forward = (remote_host.to_owned(), remote_port);
+        lc.port_forward_multiplex = mux;
+        lc.port_forward_dynamic = dynamic;
+    }
     interface.handle_hash(password, hash, trust, stream).await
 }
 
@@ -311,15 +316,16 @@ async fn hash_arrived(
     remote_host: &str,
     remote_port: i32,
     mux: bool,
+    dynamic: bool,
     trust: &mut crate::trusted_devices::client::Session,
     stream: &mut Stream,
 ) -> bool {
     match pending_login {
         Some(login) => {
-            login_from_ui(interface, &hash, login, remote_host, remote_port, mux, trust, stream).await;
+            login_from_ui(interface, &hash, login, remote_host, remote_port, mux, dynamic, trust, stream).await;
             true
         }
-        None => login_with_hash(interface, password, hash, remote_host, remote_port, mux, trust, stream).await,
+        None => login_with_hash(interface, password, hash, remote_host, remote_port, mux, dynamic, trust, stream).await,
     }
 }
 
@@ -332,6 +338,7 @@ async fn login_from_ui(
     remote_host: &str,
     remote_port: i32,
     mux: bool,
+    dynamic: bool,
     trust: &mut crate::trusted_devices::client::Session,
     stream: &mut Stream,
 ) {
@@ -342,6 +349,7 @@ async fn login_from_ui(
         let mut lc = lc.write().unwrap();
         lc.port_forward = (remote_host.to_owned(), remote_port);
         lc.port_forward_multiplex = mux;
+        lc.port_forward_dynamic = dynamic;
         lc.set_hash(hash.clone());
     }
     let (os_username, os_password, password, remember) = login;
@@ -373,7 +381,7 @@ async fn establish_tunnel(
 ) -> bool {
     let mut forward = Framed::new(forward, BytesCodec::new());
     let mut close_port_forward = false;
-    match connect_and_login_mux(id, password, ui_receiver, interface.clone(), &mut forward, key, token, is_rdp, &mut close_port_forward, remote_host, remote_port).await {
+    match connect_and_login_mux(id, password, ui_receiver, interface.clone(), Some(&mut forward), key, token, is_rdp, &mut close_port_forward, remote_host, remote_port, false).await {
         Ok(Some(outcome)) if outcome.mux => {
             let handle = tunnel.set_muxed(outcome.stream, outcome.kcp, interface.clone());
             if !outcome.local_eof {
@@ -404,6 +412,134 @@ async fn establish_tunnel(
     false
 }
 
+/// v3 273: the controller-side SOCKS5 entry of a forward tunnel. Logs the
+/// tunnel in once (`dynamic_target`), then serves a local SOCKS5 listener:
+/// each CONNECT becomes one mux channel carrying its own target.
+///
+/// Layout: this loop owns the tunnel lifecycle (establish now, re-establish
+/// after a peer drop); the SOCKS server task reads the current handle from a
+/// shared cell and dials every CONNECT through it. A user Close stops both.
+#[allow(clippy::too_many_arguments)]
+pub async fn listen_socks(
+    id: String,
+    password: String,
+    interface: impl Interface,
+    ui_receiver: mpsc::UnboundedReceiver<Data>,
+    key: &str,
+    token: &str,
+    lc: Arc<RwLock<LoginConfigHandler>>,
+    socks_config: crate::socks5::Socks5Config,
+) -> ResultType<()> {
+    use crate::socks5::{Socks5Server, REPLY_HOST_UNREACHABLE, REPLY_SUCCEEDED};
+    use std::sync::Mutex as SyncMutex;
+    let mut ui_receiver = ui_receiver;
+    let _ = &lc; // feature flags were validated at the UI entry; kept for the future
+    let tunnel = Tunnel::new();
+
+    // The one tunnel for the whole listener lifetime. None = not up right
+    // now (before the first login / after a drop): dials are refused.
+    let handle_cell: Arc<SyncMutex<Option<Arc<crate::port_forward_mux::TunnelHandle>>>> =
+        Arc::new(SyncMutex::new(None));
+
+    let (stop_tx, stop_rx) = mpsc::channel(1);
+    {
+        let server = Socks5Server::new(socks_config);
+        let cell = handle_cell.clone();
+        tokio::spawn(async move {
+            let resolve = move |mut socket: tokio::net::TcpStream, host: String, port: u16| {
+                let cell = cell.clone();
+                async move {
+                    use hbb_common::tokio::io::AsyncWriteExt;
+                    let handle = cell.lock().unwrap().clone();
+                    match handle {
+                        Some(h) => {
+                            // Reply first: the channel task takes the socket
+                            // from here on, so this is our only turn on it.
+                            let _ = socket.write_all(&REPLY_SUCCEEDED).await;
+                            if let Err(e) = h.open(&host, port as i32, socket, Vec::new()) {
+                                log::debug!("socks5: cannot open channel for {}:{}", host, e);
+                            }
+                        }
+                        None => {
+                            let _ = socket.write_all(&REPLY_HOST_UNREACHABLE).await;
+                        }
+                    }
+                }
+            };
+            let _ = server.run(resolve, stop_rx).await;
+        });
+    }
+
+    // Establish immediately: an open SOCKS listener is the user's intent to
+    // use the tunnel, and a warm tunnel makes the first dial instant.
+    establish_socks_tunnel(&tunnel, &id, &password, &mut ui_receiver, &interface, key, token, &handle_cell).await;
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3));
+    loop {
+        tokio::select! {
+            d = ui_receiver.recv() => {
+                match d {
+                    Some(Data::Close) | None => {
+                        stop_tx.send(()).await.ok();
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            _ = ticker.tick() => {
+                // Re-establish after a peer drop; Failed/Unset both mean a
+                // new login is wanted (every dial was refused meanwhile).
+                if matches!(tunnel.claim(), Claim::Claimed) && handle_cell.lock().unwrap().is_none() {
+                    establish_socks_tunnel(&tunnel, &id, &password, &mut ui_receiver, &interface, key, token, &handle_cell).await;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The SOCKS listener's tunnel login: same handshake as a mapping's, minus
+/// the mapping socket, plus `dynamic_target`. Publishes the handle into the
+/// cell on success; a user Close during the login returns `false`.
+async fn establish_socks_tunnel(
+    tunnel: &Tunnel,
+    id: &str,
+    password: &str,
+    ui_receiver: &mut mpsc::UnboundedReceiver<Data>,
+    interface: &impl Interface,
+    key: &str,
+    token: &str,
+    handle_cell: &Arc<std::sync::Mutex<Option<Arc<crate::port_forward_mux::TunnelHandle>>>>,
+) -> bool {
+    let mut close_port_forward = false;
+    match connect_and_login_mux(id, password, ui_receiver, interface.clone(), None, key, token, false, &mut close_port_forward, "", 0, true).await {
+        Ok(Some(outcome)) if outcome.mux => {
+            // No first channel: every later dial opens its own.
+            let handle = tunnel.set_muxed(outcome.stream, outcome.kcp, interface.clone());
+            *handle_cell.lock().unwrap() = Some(handle);
+            log::info!("socks5: dynamic tunnel established");
+            true
+        }
+        Ok(Some(_)) => {
+            tunnel.set_legacy();
+            log::warn!("socks5: peer without mux support; SOCKS5 dynamic targeting unavailable");
+            true
+        }
+        _ if close_port_forward => {
+            tunnel.set_failed();
+            false
+        }
+        Err(err) => {
+            tunnel.set_failed();
+            interface.on_establish_connection_error(err.to_string());
+            true
+        }
+        _ => {
+            tunnel.set_failed();
+            true
+        }
+    }
+}
+
 /// `connect_and_login` for a mapping that wants the tunnel: the pre-read
 /// stops at one window rather than growing without bound, and a local EOF
 /// no longer ends the login, since the tunnel may still be wanted. It
@@ -415,14 +551,21 @@ async fn connect_and_login_mux(
     password: &str,
     ui_receiver: &mut mpsc::UnboundedReceiver<Data>,
     interface: impl Interface,
-    forward: &mut Framed<TcpStream, BytesCodec>,
+    // The mapping's first connection, pre-read during the login. A SOCKS5
+    // listener has none: it logs the tunnel in on its own and every later
+    // dial becomes a channel.
+    forward: Option<&mut Framed<TcpStream, BytesCodec>>,
     key: &str,
     token: &str,
     is_rdp: bool,
     close_port_forward: &mut bool,
     remote_host: &str,
     remote_port: i32,
+    dynamic: bool,
 ) -> ResultType<Option<LoginOutcome>> {
+    // Rebind so the select! arm can take it mutably; `Some(&mut ..)` callers
+    // already own the mapping socket, a SOCKS5 login passes None.
+    let mut forward = forward;
     let conn_type = if is_rdp {
         ConnType::RDP
     } else {
@@ -463,7 +606,7 @@ async fn connect_and_login_mux(
                     match msg_in.union {
                         Some(message::Union::Hash(hash)) => {
                             challenge = Some(hash.clone());
-                            if !hash_arrived(&interface, password, hash, pending_login.take(), remote_host, remote_port, true, &mut trust, &mut stream).await {
+                            if !hash_arrived(&interface, password, hash, pending_login.take(), remote_host, remote_port, true, dynamic, &mut trust, &mut stream).await {
                                 return Ok(None);
                             }
                         }
@@ -496,7 +639,7 @@ async fn connect_and_login_mux(
             d = ui_receiver.recv() => {
                 match d {
                     Some(Data::Login(login)) => match &challenge {
-                        Some(hash) => login_from_ui(&interface, hash, login, remote_host, remote_port, true, &mut trust, &mut stream).await,
+                        Some(hash) => login_from_ui(&interface, hash, login, remote_host, remote_port, true, dynamic, &mut trust, &mut stream).await,
                         None => pending_login = Some(login),
                     },
                     // The Close is the listener's, which never sees it once the login has
@@ -515,7 +658,13 @@ async fn connect_and_login_mux(
             // Stop pulling once the pre-read buffer is a window deep; the
             // rest waits in the kernel until the channel opens. A local EOF
             // no longer aborts the login: the tunnel may still be wanted.
-            res = forward.next(), if !local_eof && buffer.len() < CHANNEL_WINDOW as usize => {
+            // A SOCKS5 login has no mapping socket to pre-read.
+            res = async {
+                match forward.as_mut() {
+                    Some(f) => f.next().await,
+                    None => std::future::pending().await,
+                }
+            }, if !local_eof && forward.is_some() && buffer.len() < CHANNEL_WINDOW as usize => {
                 if let Some(Ok(bytes)) = res {
                     buffer.extend(bytes);
                 } else {
@@ -753,8 +902,8 @@ mod login_tests {
             let (mut b, mut b_peer) = loopback().await;
             let (mut a_trust, mut b_trust) = Default::default();
             tokio::join!(
-                login_with_hash(&ui, "pw", hash("a"), "a", 1, false, &mut a_trust, &mut a),
-                login_with_hash(&ui, "pw", hash("b"), "b", 2, false, &mut b_trust, &mut b),
+                login_with_hash(&ui, "pw", hash("a"), "a", 1, false, false, &mut a_trust, &mut a),
+                login_with_hash(&ui, "pw", hash("b"), "b", 2, false, false, &mut b_trust, &mut b),
             );
             assert_eq!(target(&login_at(&mut a_peer).await), ("a".to_owned(), 1));
             assert_eq!(target(&login_at(&mut b_peer).await), ("b".to_owned(), 2));
@@ -772,10 +921,10 @@ mod login_tests {
             let (mut a, mut a_peer) = loopback().await;
             let (mut b, mut b_peer) = loopback().await;
             // A's hash arrived last, so it is the one the handler holds.
-            assert!(login_with_hash(&ui, "pw", hash("a"), "a", 1, false, &mut Default::default(), &mut a).await);
+            assert!(login_with_hash(&ui, "pw", hash("a"), "a", 1, false, false, &mut Default::default(), &mut a).await);
             login_at(&mut a_peer).await;
             let typed = (String::new(), String::new(), "pw".to_owned(), false);
-            login_from_ui(&ui, &hash("b"), typed, "b", 2, false, &mut Default::default(), &mut b).await;
+            login_from_ui(&ui, &hash("b"), typed, "b", 2, false, false, &mut Default::default(), &mut b).await;
             let lr = login_at(&mut b_peer).await;
             assert_eq!(lr.password, digest("b"));
             assert_eq!(target(&lr), ("b".to_owned(), 2));
@@ -791,8 +940,25 @@ mod login_tests {
         rt.block_on(async {
             let ui = window();
             let (mut a, mut a_peer) = loopback().await;
-            assert!(login_with_hash(&ui, "pw", hash("a"), "a", 1, true, &mut Default::default(), &mut a).await);
+            assert!(login_with_hash(&ui, "pw", hash("a"), "a", 1, true, false, &mut Default::default(), &mut a).await);
             assert!(login_at(&mut a_peer).await.port_forward().multiplex);
+        });
+    }
+
+    /// v3 273: a SOCKS5 login asks for the tunnel AND the dynamic mode.
+    #[test]
+    fn a_socks_login_asks_for_the_tunnel_and_dynamic_target() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let ui = window();
+            let (mut a, mut a_peer) = loopback().await;
+            assert!(login_with_hash(&ui, "pw", hash("a"), "", 0, true, true, &mut Default::default(), &mut a).await);
+            let pf = login_at(&mut a_peer).await.port_forward().clone();
+            assert!(pf.multiplex);
+            assert!(pf.dynamic_target);
         });
     }
 }
