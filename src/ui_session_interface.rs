@@ -2035,7 +2035,9 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
             loop {
                 match receiver.recv().await {
                     Some(Data::AddPortForward((port, remote_host, remote_port))) => {
-                        if port <= 0 || remote_port <= 0 {
+                        if port <= 0 || (remote_port <= 0 && remote_port != -1) {
+                            // -1 is the SOCKS5 sentinel: a local SOCKS5
+                            // listener whose targets arrive per dial.
                             continue;
                         }
                         let (sender, receiver) = mpsc::unbounded_channel::<Data>();
@@ -2118,6 +2120,41 @@ async fn start_one_port_forward<T: InvokeUiSession>(
     key: &str,
     token: &str,
 ) {
+    // v3 273: remote_port -1 = SOCKS5 mode — a local SOCKS5 front end whose
+    // every CONNECT becomes one mux channel with its own target. Credentials
+    // come from the peer config options (`socks5_user`/`socks5_pass`), stored
+    // by the UI through main_set_peer_option — same source as load_config.
+    if remote_port == -1 {
+        let (socks_user, socks_pass) = {
+            let config = handler.load_config();
+            (
+                config.options.get("socks5_user").cloned().unwrap_or_default(),
+                config.options.get("socks5_pass").cloned().unwrap_or_default(),
+            )
+        };
+        let bind = format!("127.0.0.1:{}", port);
+        let socks_config = crate::socks5::Socks5Config {
+            bind,
+            username: socks_user,
+            password: socks_pass,
+        };
+        if let Err(err) = crate::port_forward::listen_socks(
+            handler.get_id(),
+            handler.password.clone(),
+            handler.clone(),
+            receiver,
+            key,
+            token,
+            handler.lc.clone(),
+            socks_config,
+        )
+        .await
+        {
+            handler.on_error(&format!("Failed to listen socks5 on {}: {}", port, err));
+        }
+        log::info!("socks5 port forward (:{}) exit", port);
+        return;
+    }
     if let Err(err) = crate::port_forward::listen(
         handler.get_id(),
         handler.password.clone(),
