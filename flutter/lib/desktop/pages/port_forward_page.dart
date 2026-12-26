@@ -173,25 +173,60 @@ class _PortForwardPageState extends State<PortForwardPage>
       ),
       child: Obx(() => ListView.builder(
           controller: ScrollController(),
-          itemCount: pfs.length + 2,
+          itemCount: pfs.length + 3,
           itemBuilder: ((context, index) {
             if (index == 0) {
+              // Mode selector row: Forward / SOCKS5 toggle.
+              return Container(
+                height: 36,
+                color: Theme.of(context).scaffoldBackgroundColor,
+                child: Row(children: [
+                  Text(translate('Mode'),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold))
+                      .marginOnly(left: _kTextLeftMargin),
+                  const SizedBox(width: 12),
+                  GestureDetector(
+                    onTap: () => setState(() => isSocksMode = false),
+                    child: Row(children: [
+                      Icon(isSocksMode
+                          ? Icons.radio_button_off
+                          : Icons.radio_button_on,
+                          size: 18),
+                      const SizedBox(width: 4),
+                      Text(translate('Forward')),
+                    ]),
+                  ),
+                  const SizedBox(width: 16),
+                  GestureDetector(
+                    onTap: () => setState(() => isSocksMode = true),
+                    child: Row(children: [
+                      Icon(isSocksMode
+                          ? Icons.radio_button_on
+                          : Icons.radio_button_off,
+                          size: 18),
+                      const SizedBox(width: 4),
+                      Text(translate('SOCKS5')),
+                    ]),
+                  ),
+                ]),
+              );
+            } else if (index == 1) {
               return Container(
                 height: 25,
                 color: Theme.of(context).scaffoldBackgroundColor,
                 child: Row(children: [
                   text('Local Port'),
                   const SizedBox(width: _kColumn1Width),
-                  text('Remote Host'),
-                  text('Remote Port'),
+                  text(isSocksMode ? 'Username' : 'Remote Host'),
+                  text(isSocksMode ? 'Password' : 'Remote Port'),
                   SizedBox(
                       width: _kColumn4Width, child: Text(translate('Action')))
                 ]),
               );
-            } else if (index == 1) {
+            } else if (index == 2) {
               return buildTunnelAddRow(context);
             } else {
-              return buildTunnelDataRow(context, pfs[index - 2], index - 2);
+              return buildTunnelDataRow(context, pfs[index - 3], index - 3);
             }
           }))),
     );
@@ -203,80 +238,34 @@ class _PortForwardPageState extends State<PortForwardPage>
           r'^([0-9]|[1-9]\d|[1-9]\d{2}|[1-9]\d{3}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5])$'))
     ];
 
-    // v3 273: SOCKS5 mode — the local port is a SOCKS5 listener; every
-    // CONNECT dials its own target on the remote side. Credentials are
-    // optional (empty = no-auth) and stored in the peer config options.
-    Widget modeSelector = Row(children: [
-      Text(translate('Mode')),
-      SizedBox(
-        width: 10,
-      ),
-      GestureDetector(
-        onTap: () => setState(() => isSocksMode = false),
-        child: Row(children: [
-          Icon(isSocksMode
-              ? Icons.radio_button_off
-              : Icons.radio_button_on),
-          Text(translate('Forward')),
-        ]),
-      ),
-      SizedBox(width: 12),
-      GestureDetector(
-        onTap: () => setState(() => isSocksMode = true),
-        child: Row(children: [
-          Icon(isSocksMode
-              ? Icons.radio_button_on
-              : Icons.radio_button_off),
-          Text(translate('SOCKS5')),
-        ]),
-      ),
-    ]);
-
-    Widget targetCells = isSocksMode
-        ? Row(children: [
-            Expanded(
-                child: Padding(
-                    padding: const EdgeInsets.all(10.0),
-                    child: TextField(
-                        controller: socksUserController,
-                        decoration: InputDecoration(
-                            hintText: translate('Username (optional)'))))),
-            Expanded(
-                child: Padding(
-                    padding: const EdgeInsets.all(10.0),
-                    child: TextField(
-                        controller: socksPassController,
-                        obscureText: true,
-                        decoration: InputDecoration(
-                            hintText: translate('Password (optional)'))))),
-          ])
-        : Row(children: [
-            buildTunnelInputCell(context,
-                controller: remoteHostController, hint: 'localhost'),
-            buildTunnelInputCell(context,
-                controller: remotePortController,
-                inputFormatters: portInputFormatter),
-          ]);
-
     return Container(
       height: _kRowHeight,
-      decoration:
-          BoxDecoration(color: Theme.of(context).colorScheme.background),
+      decoration: BoxDecoration(color: Theme.of(context).colorScheme.background),
       child: Row(children: [
         buildTunnelInputCell(context,
             controller: localPortController,
             inputFormatters: portInputFormatter),
-        const SizedBox(
-            width: _kColumn1Width, child: Icon(Icons.arrow_forward_sharp)),
-        modeSelector,
-        targetCells,
+        const SizedBox(width: _kColumn1Width, child: Icon(Icons.arrow_forward_sharp)),
+        if (isSocksMode)
+          buildTunnelInputCell(context,
+              controller: socksUserController,
+              hint: translate('Username (optional)'))
+        else
+          buildTunnelInputCell(context,
+              controller: remoteHostController, hint: 'localhost'),
+        if (isSocksMode)
+          buildTunnelInputCell(context,
+              controller: socksPassController,
+              hint: translate('Password (optional)'))
+        else
+          buildTunnelInputCell(context,
+              controller: remotePortController,
+              inputFormatters: portInputFormatter),
         ElevatedButton(
           onPressed: () async {
             int? localPort = int.tryParse(localPortController.text);
             if (localPort == null) return;
             if (isSocksMode) {
-              // Credentials first: the Rust side reads them from the peer
-              // config when the listener starts.
               await bind.mainSetPeerOption(
                   id: widget.id,
                   key: 'socks5_user',
@@ -295,9 +284,7 @@ class _PortForwardPageState extends State<PortForwardPage>
               socksPassController.clear();
             } else {
               int? remotePort = int.tryParse(remotePortController.text);
-              if (remotePort != null &&
-                  (remoteHostController.text.isEmpty ||
-                      remoteHostController.text.trim().isNotEmpty)) {
+              if (remotePort != null) {
                 await bind.sessionAddPortForward(
                     sessionId: _ffi.sessionId,
                     localPort: localPort,
@@ -312,9 +299,7 @@ class _PortForwardPageState extends State<PortForwardPage>
             }
             refreshTunnelConfig();
           },
-          child: Text(
-            translate('Add'),
-          ),
+          child: Text(translate('Add')),
         ).marginSymmetric(horizontal: 10),
       ]),
     );
@@ -352,20 +337,14 @@ class _PortForwardPageState extends State<PortForwardPage>
       child: Row(children: [
         text(pf.localPort.toString()),
         const SizedBox(width: _kColumn1Width),
-        if (pf.isSocks) ...[
-          Icon(Icons.vpn_key, size: 20),
-          SizedBox(width: 8),
-          text(translate('SOCKS5')),
-          Expanded(
-            child: Text(
-              translate('socks5_dynamic_target_tip'),
-              style: const TextStyle(fontSize: 14, color: Colors.grey),
-            ).marginOnly(left: _kTextLeftMargin),
-          ),
-        ] else ...[
+        if (pf.isSocks)
+          text(translate('SOCKS5'))
+        else
           text(pf.remoteHost),
+        if (pf.isSocks)
+          text(translate('SOCKS5'))
+        else
           text(pf.remotePort.toString()),
-        ],
         SizedBox(
           width: _kColumn4Width,
           child: IconButton(
