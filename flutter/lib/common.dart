@@ -34,6 +34,7 @@ import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
 import 'mobile/pages/view_camera_page.dart';
 import 'mobile/pages/terminal_page.dart';
+import 'mobile/pages/port_forward_page_mobile.dart';
 import 'desktop/pages/remote_page.dart' as desktop_remote;
 import 'desktop/pages/file_manager_page.dart' as desktop_file_manager;
 import 'desktop/pages/view_camera_page.dart' as desktop_view_camera;
@@ -2896,6 +2897,21 @@ connect(BuildContext context, String id,
             password: password,
             isSharedPassword: isSharedPassword,
             forceRelay: forceRelay,
+          ),
+        ),
+      );
+    } else if (isTcpTunneling) {
+      // M7 v3 273: mobile port-forward / SOCKS5 tunnel page.
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (BuildContext context) => PortForwardPageMobile(
+            id: id,
+            loginMethod: loginMethod,
+            password: password,
+            isSharedPassword: isSharedPassword,
+            forceRelay: forceRelay,
+            connToken: connToken,
           ),
         ),
       );
