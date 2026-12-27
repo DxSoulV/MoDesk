@@ -134,6 +134,11 @@ class FfiModel with ChangeNotifier {
   RxBool waitForFirstImage = true.obs;
   bool isRefreshing = false;
 
+  /// Local ports currently bound by this session's port-forward/SOCKS5
+  /// listeners, driven by `pf_state` events (v3 273). The port-forward page
+  /// uses it to show real listener state instead of config presence.
+  final pfListeningPorts = <int>{}.obs;
+
   Timer? timerScreenshot;
 
   Rect? get rect => _rect;
@@ -337,6 +342,16 @@ class FfiModel with ChangeNotifier {
         closeConnection(id: peerId);
       } else if (name == 'toast') {
         handleToast(evt, sessionId, peerId);
+      } else if (name == 'pf_state') {
+        // Local port-forward/SOCKS5 listener lifecycle (v3 273).
+        final port = int.tryParse(evt['port'] ?? '') ?? -1;
+        if (port > 0) {
+          if (evt['state'] == 'listening') {
+            pfListeningPorts.add(port);
+          } else {
+            pfListeningPorts.remove(port);
+          }
+        }
       } else if (name == 'mesh_tunnel_fallback') {
         await handleMeshTunnelFallback(evt, sessionId, peerId);
       } else if (name == 'set_multiple_windows_session') {

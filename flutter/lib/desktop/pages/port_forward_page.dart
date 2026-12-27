@@ -142,25 +142,35 @@ class _PortForwardPageState extends State<PortForwardPage>
   }
 
   buildPrompt(BuildContext context) {
-    return Obx(() => Offstage(
-          offstage: pfs.isEmpty && !widget.isRDP,
-          child: Container(
-              height: 45,
-              color: const Color(0xFF007F00),
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      translate('Listening ...'),
-                      style: const TextStyle(fontSize: 16, color: Colors.white),
-                    ),
-                    Text(
-                      translate('not_close_tcp_tip'),
-                      style: const TextStyle(
-                          fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),
-                    )
-                  ])).marginOnly(bottom: 8),
-        ));
+    return Obx(() {
+      // Real listener state (pf_state events, v3 273): the green banner shows
+      // only when the configured local ports are actually bound — not merely
+      // present in the config. A bind failure surfaces as an error dialog and
+      // the banner stays hidden. RDP keeps the old always-on behavior.
+      final listening = _ffi.ffiModel.pfListeningPorts;
+      final show = widget.isRDP ||
+          (pfs.isNotEmpty &&
+              pfs.every((pf) => listening.contains(pf.localPort)));
+      return Offstage(
+        offstage: !show,
+        child: Container(
+            height: 45,
+            color: const Color(0xFF007F00),
+            child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    translate('Listening ...'),
+                    style: const TextStyle(fontSize: 16, color: Colors.white),
+                  ),
+                  Text(
+                    translate('not_close_tcp_tip'),
+                    style: const TextStyle(
+                        fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),
+                  )
+                ])).marginOnly(bottom: 8),
+      );
+    });
   }
 
   buildTunnel(BuildContext context) {

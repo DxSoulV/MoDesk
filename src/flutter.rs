@@ -671,6 +671,14 @@ impl FlutterHandler {
 }
 
 impl InvokeUiSession for FlutterHandler {
+    fn on_port_forward_state(&self, port: i32, state: &str) {
+        self.push_event(
+            "pf_state",
+            &[("port", &port.to_string()), ("state", state)],
+            &[],
+        );
+    }
+
     // On the event stream, so that it keeps its order with the cursor_id events around it.
     fn set_cursor_data(&self, cd: CursorData) {
         let colors = cd.colors.to_vec();

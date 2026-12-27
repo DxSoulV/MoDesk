@@ -5308,6 +5308,13 @@ pub trait Interface: Send + Sync + Clone + 'static + Sized {
     fn on_error(&self, err: &str) {
         self.msgbox("error", "Error", err, "");
     }
+
+    /// Local port-forward/SOCKS5 listener lifecycle notice: "listening" once
+    /// the local port is actually bound, "exited" when it stops (including a
+    /// bind failure, which surfaces as `on_error` first). Lets the UI show
+    /// real listener state instead of guessing from the config list. No-op by
+    /// default; the Flutter session forwards it as a `pf_state` event.
+    fn on_port_forward_state(&self, _port: i32, _state: &str) {}
     async fn handle_hash(
         &self,
         pass: &str,

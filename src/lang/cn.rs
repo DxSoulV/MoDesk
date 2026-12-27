@@ -168,7 +168,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Username (optional)", "用户名（可选）"),
         ("Password (optional)", "密码（可选）"),
         ("socks5_dynamic_target_tip", "SOCKS5：每个连接可指定远程目标"),
-        ("Listening ...", "正在等待隧道连接..."),
+        ("Listening ...", "本地监听中..."),
         ("Remote Host", "远程主机"),
         ("Remote Port", "远程端口"),
         ("Action", "动作"),

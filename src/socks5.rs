@@ -42,19 +42,41 @@ impl Socks5Server {
         Self { config }
     }
 
+    /// Bind the listener. Split from `run` so callers can surface port
+    /// conflicts before spawning the accept loop.
+    pub async fn bind(&self) -> ResultType<TcpListener> {
+        let listener = TcpListener::bind(&self.config.bind).await?;
+        log::info!("socks5: listening on {}", self.config.bind);
+        Ok(listener)
+    }
+
     /// Run until the stop channel fires. `resolve` receives the raw client
     /// socket and the parsed target; it replies on the socket and bridges
     /// it with the data plane. Each resolve runs on its own task: one
     /// client's bridge must not block the next connection's accept, and a
     /// resolver that does nothing (or only drops the socket) simply cuts
     /// that one client off.
-    pub async fn run<F, Fut>(self, mut resolve: F, mut stop: mpsc::Receiver<()>) -> ResultType<()>
+    pub async fn run<F, Fut>(self, mut resolve: F, stop: mpsc::Receiver<()>) -> ResultType<()>
     where
         F: FnMut(TcpStream, String, u16) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        let listener = TcpListener::bind(&self.config.bind).await?;
-        log::info!("socks5: listening on {}", self.config.bind);
+        let listener = self.bind().await?;
+        self.run_with_listener(listener, resolve, stop).await
+    }
+
+    /// Serve an already-bound listener until the stop channel fires
+    /// (see `run` for the contract).
+    pub async fn run_with_listener<F, Fut>(
+        self,
+        listener: TcpListener,
+        mut resolve: F,
+        mut stop: mpsc::Receiver<()>,
+    ) -> ResultType<()>
+    where
+        F: FnMut(TcpStream, String, u16) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
         loop {
             tokio::select! {
                 _ = stop.recv() => {

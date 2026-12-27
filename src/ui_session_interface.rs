@@ -1773,6 +1773,9 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn confirm_mesh_tunnel_fallback(&self, _id: i64, _reason: &str) -> bool {
         false
     }
+
+    /// Port-forward/SOCKS5 listener lifecycle (see `Interface::on_port_forward_state`).
+    fn on_port_forward_state(&self, _port: i32, _state: &str) {}
 }
 
 impl<T: InvokeUiSession> Deref for Session<T> {
@@ -1809,6 +1812,10 @@ impl<T: InvokeUiSession> Interface for Session<T> {
         let retry_for_relay = direct == Some(true) && !received;
         let retry = check_if_retry(msgtype, title, text, retry_for_relay);
         self.ui_handler.msgbox(msgtype, title, text, link, retry);
+    }
+
+    fn on_port_forward_state(&self, port: i32, state: &str) {
+        self.ui_handler.on_port_forward_state(port, state);
     }
 
     fn handle_login_error(&self, err: &str) -> bool {
@@ -2152,6 +2159,8 @@ async fn start_one_port_forward<T: InvokeUiSession>(
         {
             handler.on_error(&format!("Failed to listen socks5 on {}: {}", port, err));
         }
+        // The listener stopped (or never started); retire its state either way.
+        handler.on_port_forward_state(port, crate::port_forward::PF_STATE_EXITED);
         log::info!("socks5 port forward (:{}) exit", port);
         return;
     }
@@ -2171,6 +2180,8 @@ async fn start_one_port_forward<T: InvokeUiSession>(
     {
         handler.on_error(&format!("Failed to listen on {}: {}", port, err));
     }
+    // The listener stopped (or never started); retire its state either way.
+    handler.on_port_forward_state(port, crate::port_forward::PF_STATE_EXITED);
     log::info!("port forward (:{}) exit", port);
 }
 

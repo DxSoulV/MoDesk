@@ -16,6 +16,11 @@ use hbb_common::{
 };
 use base::message_proto::*;
 
+/// Listener lifecycle states reported through `Interface::on_port_forward_state`
+/// (surfaced to the Flutter UI as `pf_state` events).
+pub const PF_STATE_LISTENING: &str = "listening";
+pub const PF_STATE_EXITED: &str = "exited";
+
 fn run_rdp(port: u16, name: &str) {
     std::process::Command::new("cmdkey")
         .arg("/delete:localhost")
@@ -87,6 +92,12 @@ pub async fn listen(
     let is_rdp = port == 0;
     if is_rdp {
         run_rdp(addr.port(), &rdp_display_name(&lc, &id));
+    }
+    // Real listener state for the UI: the banner reflects an actually bound
+    // port; a bind failure surfaces as `on_error` above instead of a banner
+    // that claims listening.
+    if !is_rdp {
+        interface.on_port_forward_state(port, PF_STATE_LISTENING);
     }
     let mut ui_receiver = ui_receiver;
     // One tunnel per mapping; the listener drops it on its way out, and that
@@ -442,8 +453,18 @@ pub async fn listen_socks(
         Arc::new(SyncMutex::new(None));
 
     let (stop_tx, stop_rx) = mpsc::channel(1);
+    // Bind before spawning so a port conflict surfaces here (the caller turns
+    // it into on_error) instead of dying silently inside the task.
+    let port = socks_config
+        .bind
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse::<i32>().ok())
+        .unwrap_or(0);
+    let server = Socks5Server::new(socks_config);
+    let listener = server.bind().await?;
+    interface.on_port_forward_state(port, PF_STATE_LISTENING);
     {
-        let server = Socks5Server::new(socks_config);
         let cell = handle_cell.clone();
         tokio::spawn(async move {
             let resolve = move |mut socket: tokio::net::TcpStream, host: String, port: u16| {
@@ -466,7 +487,7 @@ pub async fn listen_socks(
                     }
                 }
             };
-            let _ = server.run(resolve, stop_rx).await;
+            let _ = server.run_with_listener(listener, resolve, stop_rx).await;
         });
     }
 
