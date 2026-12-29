@@ -674,7 +674,7 @@ impl InvokeUiSession for FlutterHandler {
     fn on_port_forward_state(&self, port: i32, state: &str) {
         self.push_event(
             "pf_state",
-            &[("port", &port.to_string()), ("state", state)],
+            &[("port", port.to_string()), ("state", state.to_string())],
             &[],
         );
     }
