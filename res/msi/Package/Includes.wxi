@@ -2,18 +2,6 @@
 <Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
 	<!--$PreVarsStart$-->
-	<?define Version="1.5.5.29971407" ?>
-	<?define Manufacturer="Purslane Tech Pte. Ltd." ?>
-	<?define Product="modesk" ?>
-	<?define Description="modesk Installer" ?>
-	<?define ProductLower="modesk" ?>
-	<?define RegKeyRoot=".$(var.ProductLower)" ?>
-	<?define RegKeyInstall="$(var.RegKeyRoot)\Install" ?>
-	<?define BuildDir="D:\Data\github\rustdesk\rustdesk" ?>
-	<?define BuildDate="2026-12-09 12:32" ?>
-
-	<!-- The UpgradeCode must be consistent for each product. ! -->
-	<?define UpgradeCode = "729ebe7e-0ac5-5ebc-bee3-77084e9c4c4b" ?>
 	<!--$PreVarsEnd$-->
 
 </Include>
